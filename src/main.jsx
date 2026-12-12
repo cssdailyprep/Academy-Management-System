@@ -86,6 +86,12 @@ import {
   streamAiResponse,
   stripStreamingActionBlock,
 } from './lib/aiEngine.js';
+import {
+  CHANGE_CLAIM_RE,
+  CHANGE_REQUEST_RE,
+  CONFIRM_PROMPT_RE,
+  runGoalLoop,
+} from './lib/goalEngine.js';
 import { ChatPanel } from './components/ChatPanel.jsx';
 import { OverviewPage } from './components/OverviewPage.jsx';
 import { TasksPage } from './components/TasksPage.jsx';
@@ -212,18 +218,11 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-// A change request (update/edit/delete/...) plus a "done" claim in the reply
-// means the assistant may be pretending a write happened. Guard against that.
-const CHANGE_REQUEST_RE =
-  /\b(update|change|edit|set|correct|fix|add|remove|delete|mark|enroll|rename|replace|save|book|schedule|assign|confirm|send|attendance|zoom|present|absent|excused|coverup|followup|follow-up|lga|laga|lagao|kr|kar|karo|bna|bana|dalo|daal|bhej|badal|badlo|tabdeel)\b/i;
-const CHANGE_CLAIM_RE =
-  /\b(i(?:'ve| have)? (?:updated|changed|saved|fixed|set|added|removed|deleted|marked|enrolled|renamed|corrected)|(?:has|have) been (?:updated|changed|saved|fixed|added|removed|deleted|marked|enrolled|renamed)|successfully (?:updated|changed|saved|fixed|added|removed|deleted|marked|enrolled|renamed)|(?:update|change|save|fix|add|remove|delete|mark|enroll|rename)\s*(?:kar|kr)\s*diy[ae]|(?:kar|kr)\s+diy[ae]|(?:ho|kar|kr)\s+(?:gay[ae]|gi?ya))\b/i;
-const CONFIRM_PROMPT_RE =
-  /(?:click|press|tap|use)\s+\*{0,2}confirm\s*(?:&|and)\s*apply\*{0,2}|\bconfirm\s*(?:&|and)\s*apply\b|prepared\s+(?:the\s+|today'?s\s+)?(?:attendance|update|changes?|records?|zoom|demo|enrollment|task|event|coverup)|below\s+to\s+(?:save|apply|confirm)/i;
-
 function App() {
   const [store, setStore] = useState(readStore);
   const [data, setData] = useState(store.data);
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const [page, setPage] = useState('Dashboard');
   const [scheduleTab, setScheduleTab] = useState('Daily');
   const [attendanceDate, setAttendanceDate] = useState(() => todayISO());
@@ -308,11 +307,21 @@ function App() {
   const [aiBusy, setAiBusy] = useState(false);
   const [pendingAction, setPendingAction] = useState(null);
   const [lastAppliedUndo, setLastAppliedUndo] = useState(null);
-  const [aiMode, setAiMode] = useState('quick');
+  const [aiMode, setAiMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('syb_ai_mode');
+      if (saved === 'quick' || saved === 'deep' || saved === 'goal') return saved;
+    } catch {
+      // localStorage may be unavailable
+    }
+    return 'quick';
+  });
+  const [activeGoal, setActiveGoal] = useState(null);
   const [replyStyle, setReplyStyle] = useState('detailed');
   const aiAbortRef = useRef(null);
   const aiRateRef = useRef([]);
   const chatRef = useRef(chat);
+  const goalResumeRanRef = useRef(false);
 
   // Cloud / Auth State
   const fileRef = useRef(null);
@@ -507,6 +516,27 @@ function App() {
     };
   }, [backend, authState.user, cloudLoaded]);
 
+  // Persist AI mode preference
+  useEffect(() => {
+    try {
+      localStorage.setItem('syb_ai_mode', aiMode);
+    } catch {
+      // localStorage may be unavailable
+    }
+  }, [aiMode]);
+
+  // Retry failed cloud save automatically when internet reconnects
+  useEffect(() => {
+    if (!backend || !authState.user || !cloudLoaded) return undefined;
+    const onOnline = () => {
+      if (sync === 'Could not save') {
+        saveDataToCloudNow(dataRef.current);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [backend, authState.user, cloudLoaded, sync]);
+
   // Toast auto-dismiss
   useEffect(() => {
     if (!toastState.message) return undefined;
@@ -639,6 +669,36 @@ function App() {
       // localStorage may be unavailable
     }
   }, [activeChatId, member.id]);
+
+  // Auto-resume an unfinished Goal Mode task after reload or reconnect
+  useEffect(() => {
+    if (!cloudLoaded || !authState.ready || aiBusy) return;
+    if (goalResumeRanRef.current === member.id) return;
+    goalResumeRanRef.current = member.id;
+    try {
+      const raw = localStorage.getItem(`syb_active_goal_${member.id}`);
+      if (!raw) return;
+      const savedGoal = JSON.parse(raw);
+      const ageMs = Date.now() - Number(savedGoal?.startedAt || 0);
+      if (
+        !savedGoal ||
+        !Array.isArray(savedGoal.historyMessages) ||
+        !savedGoal.historyMessages.length ||
+        ageMs > 6 * 60 * 60 * 1000
+      ) {
+        localStorage.removeItem(`syb_active_goal_${member.id}`);
+        return;
+      }
+      if (savedGoal.conversationId) {
+        setActiveChatId(savedGoal.conversationId);
+      }
+      setAiMode('goal');
+      setToast('Resuming your unfinished goal automatically…');
+      runGoalTurn(savedGoal.historyMessages, savedGoal.conversationId || '', savedGoal);
+    } catch {
+      // Ignore malformed stored goal
+    }
+  }, [cloudLoaded, authState.ready, member.id]);
 
   // Global keyboard shortcuts (Cmd/Ctrl+K command palette, Cmd/Ctrl+J AI, Alt+N Quick Add)
   useEffect(() => {
@@ -1279,16 +1339,52 @@ function App() {
     }
   }
 
+  async function saveDataToCloudNow(latestData) {
+    if (!backend || !authState.user || !cloudLoaded) return { ok: true, localOnly: true };
+    try {
+      lastSavedAtRef.current = Date.now();
+      setSync('Saving…');
+      const { error } = await backend
+        .from('academy_state')
+        .upsert({ id: 'main', payload: latestData, updated_at: new Date().toISOString() });
+      if (error) {
+        setSync('Could not save');
+        return { ok: false, error: error.message || 'Cloud sync failed' };
+      }
+      setSync('All changes saved');
+      return { ok: true };
+    } catch (err) {
+      setSync('Could not save');
+      return { ok: false, error: err?.message || 'Network error while saving' };
+    }
+  }
+
+  function commitGoalData(nextData) {
+    dataRef.current = nextData;
+    setData(nextData);
+  }
+
+  function persistActiveGoalRecord(record) {
+    try {
+      const key = `syb_active_goal_${member.id}`;
+      if (!record) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(record));
+    } catch {
+      // localStorage may be unavailable
+    }
+  }
+
   async function handleCreateZoomMeeting(payload = {}) {
     if (!guardEdit()) return { ok: false, error: 'Sign-in required.' };
+    const liveData = dataRef.current;
     const date = payload.date || todayISO();
     const time = payload.time || '00:00';
-    const teacherRow = (data.teachers || []).find(
+    const teacherRow = (liveData.teachers || []).find(
       (t) => normalize(t.name) === normalize(payload.teacher)
     );
     const studentRow =
-      findStudentFor(data.students || [], payload.studentId || payload.studentName) ||
-      (data.demos || []).find((d) => d.id === payload.demoId);
+      findStudentFor(liveData.students || [], payload.studentId || payload.studentName) ||
+      (liveData.demos || []).find((d) => d.id === payload.demoId);
 
     try {
       setToast('Creating Zoom meeting…');
@@ -1306,7 +1402,7 @@ function App() {
       const meeting = buildStoredMeeting({
         zoom: res.meeting,
         payload: { ...payload, date, time },
-        data,
+        data: liveData,
       });
       setData((prev) => {
         let next = addZoomMeeting(prev, meeting);
@@ -1326,6 +1422,7 @@ function App() {
             ),
           };
         }
+        dataRef.current = next;
         return next;
       });
       setToast(
@@ -1345,7 +1442,7 @@ function App() {
       setToast('This meeting has no Zoom join link yet.');
       return { ok: false, error: 'No join link.' };
     }
-    const targets = meetingShareTargets(data, meeting).filter((t) => recipients.includes(t.role));
+    const targets = meetingShareTargets(dataRef.current, meeting).filter((t) => recipients.includes(t.role));
     if (!targets.length) {
       setToast('No WhatsApp number found for the student or teacher.');
       return { ok: false, error: 'No WhatsApp number.' };
@@ -2001,39 +2098,45 @@ function App() {
           ],
         }));
 
-        try {
-          const repairRes = await streamAiResponse({
-            messages: [
-              ...historyMessages,
-              { role: 'assistant', content: visibleText || res.content },
-              {
-                role: 'user',
-                content:
-                  'Emit ONLY the exact valid closed ```academy-action``` JSON block for the change you just prepared. Do not repeat prose.',
+        const triedModels = res.model ? [res.model] : [];
+        for (let repairAttempt = 1; repairAttempt <= 2 && !rawAction; repairAttempt++) {
+          try {
+            const repairRes = await streamAiResponse({
+              messages: [
+                ...historyMessages,
+                { role: 'assistant', content: visibleText || res.content },
+                {
+                  role: 'user',
+                  content:
+                    'Emit ONLY the exact valid closed ```academy-action``` JSON block for the change you just prepared. Do not repeat prose.',
+                },
+              ],
+              data,
+              context: {
+                page,
+                selected,
+                selectedTable: activeTable,
+                mode: aiMode,
+                replyStyle,
+                canEdit,
+                zoomConfigured: Boolean(zoomStatus.configured),
+                zoomAccount: zoomStatus.account?.email || '',
               },
-            ],
-            data,
-            context: {
-              page,
-              selected,
-              selectedTable: activeTable,
               mode: aiMode,
-              replyStyle,
-              canEdit,
-              zoomConfigured: Boolean(zoomStatus.configured),
-              zoomAccount: zoomStatus.account?.email || '',
-            },
-            mode: aiMode,
-            skipModels: res.model ? [res.model] : [],
-            signal: ctl.signal,
-          });
-          const repaired = stripStreamingActionBlock(repairRes.content, { isFinal: true });
-          if (repaired.action) {
-            rawAction = repaired.action;
-            blockError = null;
+              skipModels: triedModels,
+              signal: ctl.signal,
+            });
+            if (repairRes.model && !triedModels.includes(repairRes.model)) {
+              triedModels.push(repairRes.model);
+            }
+            const repaired = stripStreamingActionBlock(repairRes.content, { isFinal: true });
+            if (repaired.action) {
+              rawAction = repaired.action;
+              blockError = null;
+            }
+          } catch (repairErr) {
+            if (repairErr?.name === 'AbortError') throw repairErr;
           }
-        } catch (repairErr) {
-          if (repairErr?.name === 'AbortError') throw repairErr;
         }
       }
 
@@ -2201,6 +2304,270 @@ function App() {
     }
   }
 
+  async function runSingleAiSideEffect(fx, { createdMeetings = [] } = {}) {
+    if (fx?.type === 'send_whatsapp') {
+      const p = fx.payload || {};
+      try {
+        await sendWhatsAppMessage(p.number, p.message);
+        return { ok: true, text: `WhatsApp message sent to ${p.name || p.number}.` };
+      } catch (e) {
+        return {
+          ok: false,
+          error: e?.message || 'unknown error',
+          text: `Could not send WhatsApp message to ${p.name || p.number}: ${e?.message || 'unknown error'}`,
+        };
+      }
+    }
+    if (fx?.type === 'create_zoom_meeting') {
+      const res = await handleCreateZoomMeeting(fx.payload || {});
+      return res.ok
+        ? {
+            ok: true,
+            meeting: res.meeting,
+            text: `Zoom meeting created${res.meeting?.joinUrl ? ` (${res.meeting.joinUrl})` : ''}.`,
+          }
+        : {
+            ok: false,
+            error: res.error || 'unknown error',
+            text: `Zoom meeting was not created: ${res.error || 'unknown error'}`,
+          };
+    }
+    if (fx?.type === 'send_zoom_links') {
+      const meeting =
+        createdMeetings.find((m) => m.id === fx.payload?.meetingId) ||
+        findZoomMeeting(dataRef.current, fx.payload?.meetingId);
+      const res = await handleSendZoomLinks(meeting, fx.payload?.recipients || ['student', 'teacher']);
+      return {
+        ok: Boolean(res.ok),
+        error: res.failed?.join('; ') || '',
+        text: res.ok
+          ? 'Zoom join links sent on WhatsApp.'
+          : `Zoom links could not all be sent (${(res.failed || []).join('; ') || 'no WhatsApp number'}).`,
+      };
+    }
+    return { ok: true, text: '' };
+  }
+
+  async function runGoalTurn(historyMessages, conversationId = activeChatId, resumeRecord = null) {
+    const startedAt = resumeRecord?.startedAt || Date.now();
+    const goalId = resumeRecord?.id || `GOAL-${genId('G')}`;
+    const lastUser = [...historyMessages].reverse().find((m) => m.role === 'user');
+    const goalPrompt = resumeRecord?.goalPrompt || lastUser?.content || '';
+    const initialDataSnapshot = dataRef.current;
+
+    const finalizeSteps = (steps = []) =>
+      steps.map((s) => ({
+        ...s,
+        status: 'done',
+        label: s.label.replace(/[…]+$|…$/, ''),
+      }));
+
+    const initialGoalState = {
+      id: goalId,
+      status: 'running',
+      phase: 'executing',
+      round: 1,
+      retryCount: 0,
+      isOffline: typeof navigator !== 'undefined' && navigator.onLine === false,
+      statusLabel: resumeRecord ? 'Resuming your goal…' : 'Starting your goal…',
+      checklist: resumeRecord?.checklist || [],
+      appliedCount: resumeRecord?.appliedLog?.length || 0,
+      verified: false,
+      startedAt,
+    };
+
+    const assistantStub = {
+      id: `MSG-${genId('M')}`,
+      role: 'assistant',
+      content: '',
+      reasoning: '',
+      thinkingSteps: [
+        {
+          id: 'goal-start',
+          label: resumeRecord ? 'Resuming unfinished goal…' : 'Working on your goal…',
+          status: 'active',
+        },
+      ],
+      goalState: initialGoalState,
+      phase: 'thinking',
+      pending: true,
+      startedAt,
+      firstTokenAt: null,
+      thinkingMs: null,
+      elapsedMs: null,
+      createdAt: new Date().toISOString(),
+    };
+
+    setChat([...historyMessages, assistantStub]);
+    setAiBusy(true);
+    setActiveGoal(initialGoalState);
+    setPendingAction(null);
+    setLastAppliedUndo(null);
+
+    const ctl = new AbortController();
+    aiAbortRef.current = ctl;
+
+    const updateLastAssistant = (updater) =>
+      setChat((prev) => {
+        const next = [...prev];
+        for (let i = next.length - 1; i >= 0; i--) {
+          if (next[i].role === 'assistant' && next[i].pending) {
+            const patch = typeof updater === 'function' ? updater(next[i]) : updater;
+            next[i] = { ...next[i], ...patch };
+            break;
+          }
+        }
+        return next;
+      });
+
+    let firstTokenAt = null;
+    try {
+      const res = await runGoalLoop({
+        goalPrompt,
+        historyMessages,
+        getLatestData: () => dataRef.current,
+        commitData: commitGoalData,
+        saveCloudNow: saveDataToCloudNow,
+        context: {
+          page,
+          selected,
+          selectedTable: activeTable,
+          mode: 'goal',
+          replyStyle,
+          canEdit,
+          zoomConfigured: Boolean(zoomStatus.configured),
+          zoomAccount: zoomStatus.account?.email || '',
+        },
+        canEdit,
+        permissions,
+        runSingleSideEffect: runSingleAiSideEffect,
+        signal: ctl.signal,
+        initialAppliedLog: resumeRecord?.appliedLog || [],
+        initialCompletedSideEffectKeys: resumeRecord?.completedSideEffectKeys || [],
+        goalId,
+        startedAt,
+        onGoalState: (gs) => {
+          setActiveGoal(gs);
+          updateLastAssistant({ goalState: gs });
+        },
+        onStep: (steps) => {
+          updateLastAssistant({ thinkingSteps: steps });
+        },
+        onReasoning: (reasoningText) => {
+          updateLastAssistant({ reasoning: reasoningText });
+        },
+        onContent: (visiblePreview) => {
+          if (!firstTokenAt && visiblePreview) {
+            firstTokenAt = Date.now();
+          }
+          updateLastAssistant((cur) => ({
+            content: visiblePreview,
+            firstTokenAt: cur.firstTokenAt || firstTokenAt,
+            thinkingMs: firstTokenAt ? firstTokenAt - startedAt : cur.thinkingMs,
+            phase: visiblePreview ? 'writing' : cur.phase,
+          }));
+        },
+        onPersistGoal: (payload) => {
+          persistActiveGoalRecord(
+            payload
+              ? {
+                  ...payload,
+                  conversationId,
+                  historyMessages,
+                }
+              : null
+          );
+        },
+      });
+
+      const finishedAt = Date.now();
+      if (res.didMutate) {
+        setLastAppliedUndo(initialDataSnapshot);
+      }
+
+      const finalPatch = {
+        content: res.content,
+        reasoning: res.reasoning || '',
+        goalSummary: res.goalSummary,
+        goalState: null,
+        phase: 'done',
+        pending: false,
+        error: false,
+        elapsedMs: finishedAt - startedAt,
+        thinkingMs: (firstTokenAt || finishedAt) - startedAt,
+      };
+      updateLastAssistant((cur) => ({
+        ...finalPatch,
+        thinkingSteps: finalizeSteps(cur.thinkingSteps),
+      }));
+      mergeAssistantIntoConversation(conversationId, {
+        id: assistantStub.id,
+        role: 'assistant',
+        ...finalPatch,
+        createdAt: new Date().toISOString(),
+      });
+
+      if (!chatOpen) {
+        setToast(
+          res.verified
+            ? 'Goal verified & completed — open SYB Agent to review'
+            : 'SYB Agent goal needs your input — open chat to review'
+        );
+      }
+    } catch (err) {
+      persistActiveGoalRecord(null);
+      if (err?.name === 'AbortError') {
+        const stoppedAt = Date.now();
+        const stoppedPatch = {
+          pending: false,
+          phase: 'done',
+          goalState: null,
+          elapsedMs: stoppedAt - startedAt,
+          content: '(Goal stopped by user)',
+        };
+        updateLastAssistant((cur) => ({
+          ...stoppedPatch,
+          thinkingSteps: finalizeSteps(cur.thinkingSteps),
+        }));
+        mergeAssistantIntoConversation(conversationId, {
+          id: assistantStub.id,
+          role: 'assistant',
+          ...stoppedPatch,
+          reasoning: '',
+          createdAt: new Date().toISOString(),
+        });
+      } else {
+        const msg = String(err?.message || '');
+        const fallback = /not configured|ZENMUX_API_KEY/i.test(msg);
+        const errorPatch = {
+          content: fallback
+            ? localFallbackAssistant(goalPrompt, dataRef.current)
+            : msg || 'Could not complete your goal right now. Please try again.',
+          reasoning: '',
+          goalState: null,
+          phase: 'done',
+          pending: false,
+          error: !fallback,
+          elapsedMs: Date.now() - startedAt,
+        };
+        updateLastAssistant((cur) => ({
+          ...errorPatch,
+          thinkingSteps: finalizeSteps(cur.thinkingSteps),
+        }));
+        mergeAssistantIntoConversation(conversationId, {
+          id: assistantStub.id,
+          role: 'assistant',
+          ...errorPatch,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } finally {
+      aiAbortRef.current = null;
+      setActiveGoal(null);
+      setAiBusy(false);
+    }
+  }
+
   function sendChat(overrideText) {
     const text = String(overrideText ?? chatText).trim();
     if (!text || aiBusy) return;
@@ -2223,7 +2590,11 @@ function App() {
     }
     saveConversation(conversation);
 
-    runChatTurn(nextHistory, conversation.id);
+    if (aiMode === 'goal') {
+      runGoalTurn(nextHistory, conversation.id);
+    } else {
+      runChatTurn(nextHistory, conversation.id);
+    }
   }
 
   function askPrompt(prompt) {
@@ -2232,11 +2603,15 @@ function App() {
   }
 
   function stopChat() {
+    persistActiveGoalRecord(null);
+    setActiveGoal(null);
     aiAbortRef.current?.abort();
   }
 
   function resetChat() {
-    // Starting a new conversation should also stop a long-running reply.
+    // Starting a new conversation should also stop a long-running reply or goal.
+    persistActiveGoalRecord(null);
+    setActiveGoal(null);
     if (aiBusy) aiAbortRef.current?.abort();
     // Drop the remembered conversation first, otherwise the restore effect
     // below immediately reopens it and the New chat button appears dead.
@@ -2257,7 +2632,12 @@ function App() {
     const idx = [...chat].reverse().findIndex((m) => m.role === 'user');
     if (idx < 0) return;
     const realIdx = chat.length - 1 - idx;
-    runChatTurn(chat.slice(0, realIdx + 1), activeChatId);
+    const slice = chat.slice(0, realIdx + 1);
+    if (aiMode === 'goal') {
+      runGoalTurn(slice, activeChatId);
+    } else {
+      runChatTurn(slice, activeChatId);
+    }
   }
 
   function editUserMessage(index) {
@@ -2283,39 +2663,9 @@ function App() {
     const results = [];
     const createdMeetings = [];
     for (const fx of sideEffects || []) {
-      if (fx?.type === 'send_whatsapp') {
-        const p = fx.payload || {};
-        try {
-          await sendWhatsAppMessage(p.number, p.message);
-          results.push({ ok: true, text: `WhatsApp message sent to ${p.name || p.number}.` });
-        } catch (e) {
-          results.push({ ok: false, text: `Could not send WhatsApp message to ${p.name || p.number}: ${e?.message || 'unknown error'}` });
-        }
-      }
-      if (fx?.type === 'create_zoom_meeting') {
-        const res = await handleCreateZoomMeeting(fx.payload || {});
-        if (res.ok && res.meeting) createdMeetings.push(res.meeting);
-        results.push(
-          res.ok
-            ? {
-                ok: true,
-                text: `Zoom meeting created${res.meeting?.joinUrl ? ` (${res.meeting.joinUrl})` : ''}.`,
-              }
-            : { ok: false, text: `Zoom meeting was not created: ${res.error || 'unknown error'}` }
-        );
-      }
-      if (fx?.type === 'send_zoom_links') {
-        const meeting =
-          createdMeetings.find((m) => m.id === fx.payload?.meetingId) ||
-          findZoomMeeting(data, fx.payload?.meetingId);
-        const res = await handleSendZoomLinks(meeting, fx.payload?.recipients || ['student', 'teacher']);
-        results.push({
-          ok: Boolean(res.ok),
-          text: res.ok
-            ? 'Zoom join links sent on WhatsApp.'
-            : `Zoom links could not all be sent (${(res.failed || []).join('; ') || 'no WhatsApp number'}).`,
-        });
-      }
+      const res = await runSingleAiSideEffect(fx, { createdMeetings });
+      if (res.meeting) createdMeetings.push(res.meeting);
+      if (res.text) results.push(res);
     }
     return results;
   }
@@ -3244,13 +3594,30 @@ function App() {
           onClick={() => setChatOpen(true)}
           className="fixed bottom-[4.5rem] right-3 z-30 flex h-11 items-center gap-2 rounded-2xl border border-brand/20 bg-white px-4 text-xs font-bold text-brand shadow-lg transition hover:-translate-y-0.5 hover:border-brand/40 hover:bg-mint sm:bottom-[4.5rem] sm:right-4 lg:bottom-5 lg:right-5"
         >
-          <span className="grid size-6 place-items-center rounded-lg bg-brand text-white">
+          <span className="relative grid size-6 place-items-center rounded-lg bg-brand text-white">
             <Sparkles size={13} />
+            {activeGoal && (
+              <span
+                className={`absolute -right-1 -top-1 size-2.5 rounded-full ring-2 ring-white animate-pulse ${
+                  activeGoal.isOffline || activeGoal.phase === 'retrying' || activeGoal.phase === 'waiting_network'
+                    ? 'bg-gold'
+                    : 'bg-brand-2'
+                }`}
+              />
+            )}
           </span>
-          <span>SYB Agent</span>
-          <kbd className="hidden rounded border border-line bg-pale px-1.5 py-0.5 text-[10px] font-medium text-muted sm:inline">
-            ⌘J
-          </kbd>
+          <span>
+            {activeGoal
+              ? activeGoal.isOffline || activeGoal.phase === 'waiting_network'
+                ? 'Waiting for net…'
+                : 'Goal running…'
+              : 'SYB Agent'}
+          </span>
+          {!activeGoal && (
+            <kbd className="hidden rounded border border-line bg-pale px-1.5 py-0.5 text-[10px] font-medium text-muted sm:inline">
+              ⌘J
+            </kbd>
+          )}
         </button>
       )}
 
@@ -3259,6 +3626,7 @@ function App() {
         <ChatPanel
           chat={chat}
           aiBusy={aiBusy}
+          activeGoal={activeGoal}
           pendingAction={pendingAction}
           setPendingAction={setPendingAction}
           onConfirmAction={confirmPendingAiAction}

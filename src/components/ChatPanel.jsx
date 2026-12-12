@@ -7,6 +7,7 @@ import {
   Brain,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronDown,
   Columns2,
   Copy,
@@ -16,17 +17,21 @@ import {
   History,
   ListChecks,
   PhoneCall,
+  RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
   SquarePen,
+  Target,
   Trash2,
   Undo2,
   Users,
   Video,
   Wallet,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
@@ -182,6 +187,132 @@ function UserMessage({ content, onEdit }) {
   );
 }
 
+function GoalStatusCard({ goalState, goalSummary, isPending, elapsedMs }) {
+  const active = isPending ? goalState : null;
+  const summary = !isPending ? goalSummary : null;
+  const data = active || summary;
+  const [openChecklist, setOpenChecklist] = useState(true);
+
+  if (!data) return null;
+
+  const phase = active
+    ? active.isOffline || active.phase === 'waiting_network'
+      ? 'waiting_network'
+      : active.phase || 'executing'
+    : summary?.verified
+      ? 'completed'
+      : 'needs_input';
+
+  const checklist = Array.isArray(data.checklist) ? data.checklist : [];
+  const rounds = Number(active?.round || summary?.rounds || 1);
+  const retries = Number(active?.retryCount ?? summary?.retries ?? 0);
+  const appliedCount = Number(active?.appliedCount ?? summary?.appliedCount ?? 0);
+
+  let Icon = Target;
+  let toneBox = 'border-brand/25 bg-mint/50 text-brand';
+  let iconClass = 'text-brand';
+  let title = active?.statusLabel || 'Working on your goal…';
+
+  if (phase === 'waiting_network') {
+    Icon = WifiOff;
+    toneBox = 'border-gold/35 bg-gold/10 text-gold';
+    iconClass = 'animate-pulse text-gold';
+    title = active?.statusLabel || 'Waiting for internet — will resume automatically';
+  } else if (phase === 'retrying') {
+    Icon = RefreshCw;
+    toneBox = 'border-gold/35 bg-gold/10 text-gold';
+    iconClass = 'animate-spin text-gold';
+    title = active?.statusLabel || 'Retrying automatically…';
+  } else if (phase === 'fixing') {
+    Icon = Sparkles;
+    toneBox = 'border-gold/35 bg-gold/10 text-gold';
+    iconClass = 'animate-pulse text-gold';
+    title = active?.statusLabel || 'Fixing remaining items caught during verification…';
+  } else if (phase === 'verifying') {
+    Icon = ShieldCheck;
+    toneBox = 'border-brand/25 bg-mint/60 text-brand';
+    iconClass = 'animate-pulse text-brand';
+    title = active?.statusLabel || 'Verifying every change in academy records…';
+  } else if (phase === 'completed') {
+    Icon = CheckCircle2;
+    toneBox = 'border-brand/25 bg-mint/60 text-brand';
+    iconClass = 'text-brand';
+    title = 'Goal verified & completed';
+  } else if (phase === 'needs_input') {
+    Icon = AlertTriangle;
+    toneBox = 'border-gold/35 bg-gold/10 text-gold';
+    iconClass = 'text-gold';
+    title = 'Needs your decision to finish';
+  } else if (active) {
+    iconClass = 'animate-pulse text-brand';
+  }
+
+  return (
+    <div className={`mb-3 rounded-xl border px-3 py-2.5 text-xs ${toneBox}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Icon size={14} className={`shrink-0 ${iconClass}`} />
+          <span className="font-semibold leading-snug text-ink">{title}</span>
+        </div>
+        {checklist.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpenChecklist((v) => !v)}
+            className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-muted transition hover:bg-white/70 hover:text-ink"
+          >
+            {openChecklist ? 'Hide' : 'Steps'}
+          </button>
+        )}
+      </div>
+
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+        {rounds > 1 && (
+          <span className="rounded-full border border-line bg-white/90 px-2 py-0.5 font-medium text-ink">
+            Round {rounds}
+          </span>
+        )}
+        {appliedCount > 0 && (
+          <span className="rounded-full border border-line bg-white/90 px-2 py-0.5 font-medium text-brand">
+            {appliedCount} {appliedCount === 1 ? 'change' : 'changes'} saved
+          </span>
+        )}
+        {retries > 0 && (
+          <span className="rounded-full border border-line bg-white/90 px-2 py-0.5 font-medium text-gold">
+            {retries} auto-{retries === 1 ? 'retry' : 'retries'}
+          </span>
+        )}
+        {!isPending && elapsedMs ? (
+          <span className="rounded-full border border-line bg-white/90 px-2 py-0.5 tabular-nums text-muted">
+            {formatDuration(elapsedMs)}
+          </span>
+        ) : null}
+      </div>
+
+      {openChecklist && checklist.length > 0 && (
+        <ul className="mt-2.5 space-y-1 border-t border-line/70 pt-2">
+          {checklist.map((item, idx) => (
+            <li key={`${item.label}-${idx}`} className="flex items-start gap-2 leading-snug text-ink">
+              {item.done ? (
+                <Check size={13} className="mt-0.5 shrink-0 text-brand" />
+              ) : (
+                <AlertTriangle size={12} className="mt-0.5 shrink-0 text-gold" />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className={item.done ? 'font-medium text-ink' : 'font-semibold text-gold'}>
+                  {item.label}
+                </span>
+                {item.detail ? (
+                  <span className="block text-[11px] text-muted">{item.detail}</span>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function AssistantMessage({
   message,
   isLastAssistant,
@@ -241,6 +372,15 @@ function AssistantMessage({
       </div>
 
       <div className={`min-w-0 ${isCompact ? 'pl-0' : 'pl-0 sm:pl-8'}`}>
+        {(message.goalState || message.goalSummary) && (
+          <GoalStatusCard
+            goalState={message.goalState}
+            goalSummary={message.goalSummary}
+            isPending={isPending}
+            elapsedMs={message.elapsedMs}
+          />
+        )}
+
         {showThinking && (
           <ThinkingBlock
             steps={steps}
@@ -315,6 +455,7 @@ function AssistantMessage({
 export function ChatPanel({
   chat,
   aiBusy,
+  activeGoal,
   pendingAction,
   setPendingAction,
   onConfirmAction,
@@ -762,9 +903,32 @@ export function ChatPanel({
   const isThinkingPhase = aiBusy && lastMsg?.pending && lastMsg?.phase !== 'writing';
   const liveStatus = !aiBusy
     ? 'Ready'
-    : isThinkingPhase
-      ? 'Thinking…'
-      : 'Writing…';
+    : activeGoal
+      ? activeGoal.isOffline || activeGoal.phase === 'waiting_network'
+        ? 'Waiting for internet…'
+        : activeGoal.phase === 'retrying'
+          ? 'Retrying automatically…'
+          : activeGoal.phase === 'verifying'
+            ? 'Verifying completion…'
+            : activeGoal.phase === 'fixing'
+              ? 'Fixing remaining items…'
+              : 'Working on goal…'
+      : isThinkingPhase
+        ? 'Thinking…'
+        : 'Writing…';
+
+  const statusDotClass = !aiBusy
+    ? 'bg-brand-2'
+    : activeGoal
+      ? activeGoal.isOffline ||
+        activeGoal.phase === 'waiting_network' ||
+        activeGoal.phase === 'retrying' ||
+        activeGoal.phase === 'fixing'
+        ? 'animate-pulse bg-gold'
+        : 'animate-pulse bg-brand'
+      : isThinkingPhase
+        ? 'animate-pulse bg-gold'
+        : 'animate-pulse bg-brand';
 
   const hasMessages = chat.length > 0;
 
@@ -784,16 +948,8 @@ export function ChatPanel({
               SYB Agent
             </div>
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <span
-                className={`size-1.5 rounded-full ${
-                  !aiBusy
-                    ? 'bg-brand-2'
-                    : isThinkingPhase
-                      ? 'animate-pulse bg-gold'
-                      : 'animate-pulse bg-brand'
-                }`}
-              />
-              <span>{liveStatus}</span>
+              <span className={`size-1.5 rounded-full ${statusDotClass}`} />
+              <span className="truncate">{liveStatus}</span>
             </div>
           </div>
         </div>
@@ -1149,10 +1305,14 @@ export function ChatPanel({
           <button
             type="button"
             onClick={scrollToLatest}
-            className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1 text-[11px] font-semibold text-ink shadow-md transition hover:border-brand/30 hover:bg-mint/40"
+            className={`absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold shadow-md transition ${
+              pendingAction
+                ? 'border-brand bg-brand text-white hover:bg-brand-2'
+                : 'border-line bg-white text-ink hover:border-brand/30 hover:bg-mint/40'
+            }`}
           >
-            <ArrowDown size={12} className="text-brand" />
-            <span>Jump to latest</span>
+            <ArrowDown size={12} className={pendingAction ? 'text-white' : 'text-brand'} />
+            <span>{pendingAction ? 'Confirm update ready' : 'Jump to latest'}</span>
           </button>
         )}
       </div>
@@ -1175,14 +1335,33 @@ export function ChatPanel({
         )}
 
         <div
-          className="mx-auto w-full max-w-3xl rounded-2xl border border-line bg-pale/50 p-2.5 transition focus-within:border-brand-2/50 focus-within:bg-white focus-within:ring-2 focus-within:ring-mint"
+          className={`mx-auto w-full max-w-3xl rounded-2xl border p-2.5 transition focus-within:bg-white focus-within:ring-2 ${
+            aiMode === 'goal'
+              ? 'border-brand/40 bg-mint/25 focus-within:border-brand focus-within:ring-mint'
+              : 'border-line bg-pale/50 focus-within:border-brand-2/50 focus-within:ring-mint'
+          }`}
           onClick={(e) => e.stopPropagation()}
         >
+          {aiMode === 'goal' && (
+            <div className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-mint/70 px-2.5 py-1 text-[11px] font-medium text-brand">
+              <Target size={12} className="shrink-0" />
+              <span className="truncate">
+                {canApplyActions
+                  ? 'Goal Mode · Completes, verifies & retries automatically until done'
+                  : 'Goal Mode (Read-only) · Retries & verifies answers — sign in to save changes'}
+              </span>
+            </div>
+          )}
+
           <textarea
             ref={inputRef}
             rows={1}
             className="max-h-32 min-h-[38px] w-full resize-none border-0 bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-ink outline-0 placeholder:text-muted"
-            placeholder="Ask about fees, follow-ups, demos, schedule, or type a task…"
+            placeholder={
+              aiMode === 'goal'
+                ? "Describe your goal — I won't stop until it's completed and verified…"
+                : 'Ask about fees, follow-ups, demos, schedule, or type a task…'
+            }
             value={chatText}
             onChange={(e) => {
               setChatText(e.target.value);
@@ -1197,31 +1376,39 @@ export function ChatPanel({
             }}
           />
 
-          <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1.5">
-              {/* Quick / Detailed Segmented Toggle */}
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Quick / Detailed / Goal Segmented Toggle */}
               <div
                 className="inline-flex items-center rounded-full border border-line bg-white p-0.5"
                 role="group"
-                aria-label="Response depth"
+                aria-label="Response mode"
               >
                 {[
                   ['quick', 'Quick'],
                   ['deep', 'Detailed'],
-                ].map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setAiMode(val)}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                      aiMode === val
-                        ? 'bg-mint text-brand shadow-2xs'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                  ['goal', 'Goal'],
+                ].map(([val, label]) => {
+                  const active = aiMode === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      disabled={aiBusy}
+                      onClick={() => setAiMode(val)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition sm:px-2.5 ${
+                        active
+                          ? val === 'goal'
+                            ? 'bg-brand text-white shadow-2xs'
+                            : 'bg-mint text-brand shadow-2xs'
+                          : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      {val === 'goal' && <Target size={11} />}
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Quick Admin Prompts Popover */}

@@ -23,6 +23,7 @@ export function storedMessage(message = {}) {
     error: Boolean(message.error),
     elapsedMs: Number(message.elapsedMs) || null,
     thinkingMs: Number(message.thinkingMs) || null,
+    ...(message.goalSummary ? { goalSummary: message.goalSummary } : {}),
     createdAt: message.createdAt || new Date().toISOString(),
   };
 }

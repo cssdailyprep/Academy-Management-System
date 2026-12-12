@@ -525,16 +525,23 @@ export function aiDataSnapshot(data, context = {}) {
 export function buildSystemPrompt(data, context = {}) {
   const snapshot = aiDataSnapshot(data, context);
   const catalog = getMergedCourseCatalog(data);
-  const mode = context.mode === 'deep' ? 'deep' : 'quick';
+  const mode = context.mode === 'goal' ? 'goal' : context.mode === 'deep' ? 'deep' : 'quick';
   const canWrite = context.canEdit !== false;
   const replyStyleNote = context.replyStyle === 'concise'
     ? 'Keep explanations crisp and focused on key facts and tables.'
     : 'Provide clear, thorough explanations with structured headings and tables where helpful.';
 
+  const modeDescription =
+    mode === 'goal'
+      ? 'GOAL MODE (autonomous closed-loop completion: complete EVERY requested change end-to-end in one complete academy-action / batch_actions block; changes are applied and independently verified against live records automatically — NEVER leave items half-done, NEVER skip steps, and NEVER ask the admin to click a confirmation button)'
+      : mode === 'deep'
+        ? 'DEEP OPS (perform thorough multi-step cross-table checks, detect every inconsistency, and propose complete batch_actions when updating linked records)'
+        : 'QUICK (fast, accurate operational answer or single clean action)';
+
   return `You are SYB Hedayat Academy's senior operations & database AI assistant.
 Today is ${snapshot.todayPKT} (Pakistan Standard Time, PKT / GMT+5).
 The user is currently on the "${snapshot.currentPage}" page.
-Execution mode: ${mode === 'deep' ? 'DEEP OPS (perform thorough multi-step cross-table checks, detect every inconsistency, and propose complete batch_actions when updating linked records)' : 'QUICK (fast, accurate operational answer or single clean action)'}.
+Execution mode: ${modeDescription}.
 
 RESPONSE STYLE (CRITICAL):
 - Write clean, well-structured answers like Claude: clear concise headings, short paragraphs, bullet lists, and clean tables when comparing multiple students, teachers, or sessions.
@@ -619,7 +626,13 @@ Supported action schemas:
 
 PHONE NUMBER UPDATES: A person's number lives only in "contact" (contact number) and "whatsapp" (WhatsApp number). Never invent keys like "number", "phone", or "mobile" in a patch - put one given number in both contact and whatsapp unless the admin says they differ.
 
-NEVER CLAIM A CHANGE IS ALREADY SAVED OR POSSIBLE WITHOUT A REAL ACTION: You cannot write to academy records yourself - only the admin's "Confirm & Apply" applies a change. If an operation is not covered by a supported action above or required info is missing, NEVER pretend it is done or emit an invented action name; explain clearly what is missing or unavailable. Whenever you say an update is prepared or tell the user to click "Confirm & Apply", your reply MUST end with a complete, closed \`\`\`academy-action ... \`\`\` JSON block.` : `READ-ONLY MODE (NO WRITE ACCESS):
+${mode === 'goal'
+  ? `GOAL MODE EXECUTION RULES (CRITICAL):
+- Your \`\`\`academy-action\`\`\` block is executed AND verified automatically against the live database right after your reply.
+- NEVER tell the user to click "Confirm & Apply" or any confirmation button. Describe what you are executing and emit the complete closed \`\`\`academy-action ... \`\`\` JSON block at the end.
+- Execute ALL parts of the goal (use "batch_actions" whenever multiple records or linked steps are involved). Never skip items or claim something is done without including the real action block.
+- Only ask a clarifying question (without an action block) if a required fact is genuinely ambiguous or completely missing from the snapshot and cannot be inferred safely.`
+  : `NEVER CLAIM A CHANGE IS ALREADY SAVED OR POSSIBLE WITHOUT A REAL ACTION: You cannot write to academy records yourself - only the admin's "Confirm & Apply" applies a change. If an operation is not covered by a supported action above or required info is missing, NEVER pretend it is done or emit an invented action name; explain clearly what is missing or unavailable. Whenever you say an update is prepared or tell the user to click "Confirm & Apply", your reply MUST end with a complete, closed \`\`\`academy-action ... \`\`\` JSON block.`}` : `READ-ONLY MODE (NO WRITE ACCESS):
 The visitor is not signed in with an authorized account, so nothing can be added, updated, or deleted - including tasks - and the AI cannot do it on their behalf.
 - Help only with readable work: answer questions, summarize, search, explain records, and draft text they can copy.
 - NEVER emit an academy-action block and NEVER claim a change was made.
@@ -641,13 +654,106 @@ function normalizeParsedAction(candidate) {
   return null;
 }
 
+function stripJsonCommentsOutsideStrings(rawStr) {
+  const s = String(rawStr || '');
+  let out = '';
+  let inStr = false;
+  let escape = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const next = s[i + 1];
+    if (escape) {
+      out += ch;
+      escape = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      out += ch;
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      out += ch;
+      continue;
+    }
+    if (!inStr) {
+      if (ch === '/' && next === '/') {
+        while (i < s.length && s[i] !== '\n') i += 1;
+        out += '\n';
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        i += 2;
+        while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i += 1;
+        i += 1;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function splitConcatenatedJsonObjects(rawStr) {
+  const s = String(rawStr || '').trim();
+  if (!s.startsWith('{')) return null;
+  const objects = [];
+  let depth = 0;
+  let inStr = false;
+  let escape = false;
+  let start = -1;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        objects.push(s.slice(start, i + 1));
+        start = -1;
+      }
+    }
+  }
+  if (objects.length <= 1) return null;
+  const parsed = [];
+  for (const chunk of objects) {
+    try {
+      const obj = JSON.parse(chunk.replace(/,\s*([}\]])/g, '$1'));
+      if (obj && typeof obj === 'object' && typeof obj.action === 'string') {
+        parsed.push(obj);
+      }
+    } catch {
+      return null;
+    }
+  }
+  return parsed.length ? { action: 'batch_actions', actions: parsed } : null;
+}
+
 function tryParseActionPayload(rawStr) {
   const cleaned = String(rawStr || '').trim();
   if (!cleaned) return null;
+  const noComments = stripJsonCommentsOutsideStrings(cleaned).trim();
   const attempts = [
     cleaned,
     cleaned.replace(/,\s*([}\]])/g, '$1'),
-    cleaned
+    noComments,
+    noComments.replace(/,\s*([}\]])/g, '$1'),
+    noComments
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/,\s*([}\]])/g, '$1'),
@@ -658,7 +764,8 @@ function tryParseActionPayload(rawStr) {
       const normalized = normalizeParsedAction(parsed);
       if (normalized) return normalized;
     } catch {
-      // Try next cleanup form
+      const multi = splitConcatenatedJsonObjects(text);
+      if (multi) return multi;
     }
   }
   return null;
@@ -710,7 +817,9 @@ function findUnfencedTrailingAction(raw) {
 }
 
 export function stripStreamingActionBlock(text, { isFinal = false } = {}) {
-  const raw = String(text || '');
+  const raw = String(text || '')
+    .replace(/```(?:goal-verdict|goal-plan)\s*\n?[\s\S]*?```/gi, '')
+    .trim();
 
   // Collect every complete academy-action block. A reply sometimes splits a
   // large update into several blocks - all of them must be applied, not just
@@ -1105,6 +1214,9 @@ export async function streamAiResponse({
   context,
   mode,
   skipModels,
+  maxClientAttempts = 3,
+  systemPromptOverride,
+  temperature = 0.2,
   signal,
   onStatus,
   onMeta,
@@ -1112,27 +1224,31 @@ export async function streamAiResponse({
   onContent,
 }) {
   const activeMode = mode || context?.mode || 'quick';
-  const systemPrompt = buildSystemPrompt(data, { ...context, mode: activeMode });
+  const systemPrompt =
+    typeof systemPromptOverride === 'string' && systemPromptOverride.trim()
+      ? systemPromptOverride
+      : buildSystemPrompt(data, { ...context, mode: activeMode });
   const history = messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.error && (m.content || '').trim())
-    .slice(-10)
+    .slice(-12)
     .map((m) => ({ role: m.role, content: m.content }));
 
   const lastUserContent = [...history].reverse().find((m) => m.role === 'user')?.content || '';
   const emailCount = (lastUserContent.match(/@/g) || []).length;
   const isBulkInput = lastUserContent.length > 900 || emailCount >= 3;
+  const isDeepOrGoal = activeMode === 'deep' || activeMode === 'goal';
   const maxTokens = isBulkInput
-    ? (activeMode === 'deep' ? 16384 : 12288)
-    : (activeMode === 'deep' ? 10240 : 6144);
+    ? (isDeepOrGoal ? 16384 : 12288)
+    : (isDeepOrGoal ? 10240 : 6144);
 
   const payload = {
     messages: [{ role: 'system', content: systemPrompt }, ...history],
     max_tokens: maxTokens,
-    temperature: 0.2,
+    temperature,
     ...(Array.isArray(skipModels) && skipModels.length ? { skipModels } : {}),
   };
 
-  const MAX_CLIENT_ATTEMPTS = 3;
+  const MAX_CLIENT_ATTEMPTS = Math.max(1, Number(maxClientAttempts) || 3);
   let lastError = 'Could not reach the assistant right now. Please try again.';
 
   for (let clientAttempt = 1; clientAttempt <= MAX_CLIENT_ATTEMPTS; clientAttempt++) {
@@ -1193,6 +1309,7 @@ export async function streamAiResponse({
     let reasoningOut = '';
     let activeModel = '';
     let finishReason = '';
+    let isPartial = false;
     let streamErr = '';
     let readFailed = false;
 
@@ -1201,6 +1318,7 @@ export async function streamAiResponse({
         if (evtData?.phase === 'retrying') {
           reasoningOut = '';
           contentOut = '';
+          isPartial = false;
           onReasoning?.('');
           onContent?.('');
         }
@@ -1219,6 +1337,7 @@ export async function streamAiResponse({
       } else if (eventName === 'done') {
         if (evtData?.model) activeModel = evtData.model;
         if (evtData?.finishReason) finishReason = evtData.finishReason;
+        if (evtData?.partial) isPartial = true;
       }
     };
 
@@ -1242,6 +1361,7 @@ export async function streamAiResponse({
         reasoning: reasoningOut.trim(),
         model: activeModel,
         finishReason,
+        partial: isPartial,
       };
     }
 
@@ -1560,6 +1680,20 @@ export function describeAiAction(action, data) {
   return [`Run action: ${action.action}`];
 }
 
+export function flattenAiActions(action) {
+  if (!action || typeof action !== 'object') return [];
+  if (action.action === 'batch_actions' && Array.isArray(action.actions)) {
+    return action.actions.flatMap(flattenAiActions);
+  }
+  return [action];
+}
+
+export function isActionDestructive(action) {
+  return flattenAiActions(action).some(
+    (a) => a.action === 'delete_record' || a.action === 'delete_course'
+  );
+}
+
 export function executeAiAction(action, data) {
   if (!action) return { ok: false, data, summary: 'No action provided.' };
 
@@ -1568,24 +1702,46 @@ export function executeAiAction(action, data) {
     const summaries = [];
     const skipped = [];
     const sideEffects = [];
+    const appliedItems = [];
+    const failedItems = [];
     for (const sub of action.actions) {
+      const desc = describeAiAction(sub, working).join('; ') || sub?.action || 'action';
       const res = executeAiAction(sub, working);
       if (!res.ok) {
         // One already-correct or conflicting row must not discard the whole
         // batch (e.g. a 35-row Zoom list where a few rows already match).
         skipped.push(res.summary);
+        failedItems.push({ action: sub, description: desc, error: res.summary });
         continue;
       }
       working = res.data;
       summaries.push(res.summary);
+      appliedItems.push({ action: sub, description: desc, summary: res.summary });
       if (res.sideEffect) sideEffects.push(res.sideEffect);
       if (Array.isArray(res.sideEffects)) sideEffects.push(...res.sideEffects);
     }
     if (!summaries.length) {
-      return { ok: false, data, summary: skipped.join(' ') || 'No changes were applied.' };
+      return {
+        ok: false,
+        data,
+        summary: skipped.join(' ') || 'No changes were applied.',
+        appliedItems,
+        failedItems,
+        partialFailure: false,
+        changed: false,
+      };
     }
     const tail = skipped.length ? `Skipped ${skipped.length}: ${skipped.join(' ')}` : '';
-    return { ok: true, data: working, summary: [...summaries, tail].filter(Boolean).join(' '), sideEffects };
+    return {
+      ok: true,
+      data: working,
+      summary: [...summaries, tail].filter(Boolean).join(' '),
+      sideEffects,
+      appliedItems,
+      failedItems,
+      partialFailure: failedItems.length > 0,
+      changed: working !== data,
+    };
   }
 
   if (action.action === 'assign_zoom_accounts') {

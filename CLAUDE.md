@@ -50,7 +50,8 @@ _(No custom system requirements added yet. Add entries here whenever the user de
 - Do not display tab/section pickers (`Add tab`, `Focus section`) in the chat composer; the agent reads academy context automatically.
 - Always show transparent live thinking progress (step-by-step activity and streamed reasoning) while the agent works.
 - Always name students, demos, leads, and teachers properly in replies and summaries - never by roll number/ID or vague "this student/demo". Sent prompts must be copyable and editable without undoing saved changes.
-- **Capability Parity & Honest Execution**: Keep the SYB Agent updated in lockstep with every app feature and improvement (snapshot fields, rules, and executable actions). The agent must never claim a change is "done" unless a real supported action was prepared and applied; if a capability is unavailable or validation fails, it must state that clearly.
+- **Capability Parity & Honest Execution**: Keep the SYB Agent synced with every app feature (snapshot fields, rules, and executable actions). Never claim a change is "done" unless a real supported action was prepared and applied; if unavailable or invalid, state that clearly.
+- **Goal Mode (`goalEngine.js`)**: Selecting `Goal` runs an unstoppable closed-loop workflow: retries across outages/errors, auto-resumes on reconnect/reload, applies edits directly with 1-click Undo (signed-in users only; read-only when signed out), verifies live records + fresh snapshot, and auto-fixes gaps.
 - The chat panel opens in `compact` layout by default (a user-chosen size persists); responsiveness must hold from 320px phones to full screen.
 
 ### 3.2 Events & Calendar
@@ -147,5 +148,4 @@ _(Add user-defined role, access control, and permission requirements here.)_
 ## 8. Change Log
 
 - Older entries are archived in [docs/change-log.md](docs/change-log.md).
-- **2026-12-12**: Added **Page-Level Pending Issue Banners** rule in Section 6.2 (`getPagePendingIssues` + `PageIssueBanner` with 1-click `Fix` navigation across all pages, `AttendancePage` tab jumping, and `aiDataSnapshot.currentPageIssues` parity), upgraded `CoursesPage` + Command Palette (`⌘K`) + Global Undo + SYB Agent parity, archived older entries, and synced all AI rule files.
-- **2026-12-12**: Added Zoom integration (meetings, WhatsApp links, live auto-attendance, agent actions); synced all AI rule files.
+- **2026-12-12**: Added **Goal Mode** (`goalEngine.js`) in SYB Agent: endless retry/reconnect/auto-resume, direct execution with Undo, 2-layer verification & auto-fix loop, and 2-attempt Normal Mode action repair; synced all AI rules.
