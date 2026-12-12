@@ -58,10 +58,16 @@ function ThinkingBlock({
     alwaysExpandThinking || (thinkingNow && !hasStartedAnswer && (steps.length > 0 || Boolean(reasoning)));
   const isOpen = manualOpen !== null ? manualOpen : autoOpen;
   const scrollRef = useRef(null);
+  const reasoningRef = useRef(null);
 
   useEffect(() => {
-    if (isOpen && thinkingNow && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    if (isOpen && thinkingNow) {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+      if (reasoningRef.current) {
+        reasoningRef.current.scrollTop = reasoningRef.current.scrollHeight;
+      }
     }
   }, [reasoning, steps, isOpen, thinkingNow]);
 
@@ -71,7 +77,7 @@ function ThinkingBlock({
     : `Thought for ${formatDuration(elapsedMs)}`;
 
   return (
-    <div className="mb-3 rounded-xl border border-line bg-white/90 shadow-2xs">
+    <div className="mb-3 min-w-0 overflow-hidden rounded-xl border border-line bg-white/90 shadow-2xs">
       <button
         type="button"
         onClick={() => hasBody && setManualOpen((v) => (v === null ? !isOpen : !v))}
@@ -105,7 +111,7 @@ function ThinkingBlock({
       {isOpen && hasBody && (
         <div
           ref={scrollRef}
-          className="max-h-64 space-y-2.5 overflow-y-auto overscroll-contain border-t border-line px-3 py-2.5 text-xs"
+          className="max-h-64 min-w-0 space-y-2.5 overflow-x-hidden overflow-y-auto overscroll-contain border-t border-line px-3 py-2.5 text-xs"
         >
           {steps.length > 0 && (
             <ul className="space-y-1.5">
@@ -118,7 +124,7 @@ function ThinkingBlock({
                     ) : (
                       <Check size={13} className="mt-0.5 shrink-0 text-brand-2" />
                     )}
-                    <span className={isActive ? 'font-medium text-ink' : 'text-muted'}>
+                    <span className={`min-w-0 flex-1 break-words ${isActive ? 'font-medium text-ink' : 'text-muted'}`}>
                       {step.label}
                     </span>
                   </li>
@@ -128,11 +134,14 @@ function ThinkingBlock({
           )}
 
           {reasoning && (
-            <div className={steps.length > 0 ? 'border-t border-line pt-2' : ''}>
+            <div className={`min-w-0 ${steps.length > 0 ? 'border-t border-line pt-2' : ''}`}>
               <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-muted">
                 Reasoning
               </div>
-              <div className="max-h-40 overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg bg-pale px-2.5 py-2 font-sans text-xs leading-relaxed text-ink/80">
+              <div
+                ref={reasoningRef}
+                className="max-h-40 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain whitespace-pre-wrap break-words wrap-anywhere rounded-lg bg-pale px-2.5 py-2 font-sans text-xs leading-relaxed text-ink/80"
+              >
                 {reasoning}
               </div>
             </div>
@@ -519,10 +528,14 @@ export function ChatPanel({
   const inputRef = useRef(null);
 
   useEffect(() => {
-    if (!chatText && inputRef.current) {
-      inputRef.current.style.height = 'auto';
-    }
-  }, [chatText]);
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxH = 144;
+    const nextH = Math.min(el.scrollHeight, maxH);
+    el.style.height = `${Math.max(44, nextH)}px`;
+    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+  }, [chatText, aiMode, layoutSize]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -1159,7 +1172,7 @@ export function ChatPanel({
         <div
           ref={feedRef}
           onScroll={handleFeedScroll}
-          className="h-full touch-pan-y overflow-y-auto overscroll-contain px-3.5 py-5 sm:px-5 sm:py-6"
+          className="h-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 py-5 sm:px-5 sm:py-6"
         >
           {!hasMessages ? (
             <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-2">
@@ -1335,72 +1348,72 @@ export function ChatPanel({
         )}
 
         <div
-          className={`mx-auto w-full max-w-3xl rounded-2xl border p-2.5 transition focus-within:bg-white focus-within:ring-2 ${
+          className={`mx-auto w-full max-w-3xl rounded-2xl border bg-white shadow-sm transition focus-within:ring-2 focus-within:ring-mint ${
             aiMode === 'goal'
-              ? 'border-brand/40 bg-mint/25 focus-within:border-brand focus-within:ring-mint'
-              : 'border-line bg-pale/50 focus-within:border-brand-2/50 focus-within:ring-mint'
+              ? 'border-brand/35 ring-1 ring-brand/10 focus-within:border-brand/60'
+              : 'border-line focus-within:border-brand/40'
           }`}
           onClick={(e) => e.stopPropagation()}
         >
           {aiMode === 'goal' && (
-            <div className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-mint/70 px-2.5 py-1 text-[11px] font-medium text-brand">
-              <Target size={12} className="shrink-0" />
-              <span className="truncate">
-                {canApplyActions
-                  ? 'Goal Mode · Completes, verifies & retries automatically until done'
-                  : 'Goal Mode (Read-only) · Retries & verifies answers — sign in to save changes'}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded-t-[15px] border-b border-brand/10 bg-mint/55 px-3.5 py-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-brand">
+                <Target size={12} className="shrink-0 text-brand" />
+                <span>Goal Mode</span>
+              </span>
+              <span className="font-medium text-brand/80">
+                {canApplyActions ? 'Auto-retries & verifies until done' : 'Read-only · Sign in to save'}
               </span>
             </div>
           )}
 
-          <textarea
-            ref={inputRef}
-            rows={1}
-            className="max-h-32 min-h-[38px] w-full resize-none border-0 bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-ink outline-0 placeholder:text-muted"
-            placeholder={
-              aiMode === 'goal'
-                ? "Describe your goal — I won't stop until it's completed and verified…"
-                : 'Ask about fees, follow-ups, demos, schedule, or type a task…'
-            }
-            value={chatText}
-            onChange={(e) => {
-              setChatText(e.target.value);
-              e.target.style.height = 'auto';
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 128)}px`;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (!aiBusy && chatText.trim()) sendChat();
+          <div className="px-3.5 pb-1 pt-2.5" onClick={() => inputRef.current?.focus()}>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              className="block w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[13.5px] leading-6 text-ink outline-none placeholder:text-muted/80"
+              placeholder={
+                aiMode === 'goal'
+                  ? 'Describe the goal you want completed…'
+                  : 'Ask anything or describe a task…'
               }
-            }}
-          />
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!aiBusy && chatText.trim()) sendChat();
+                }
+              }}
+            />
+          </div>
 
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2.5 pt-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {/* Quick / Detailed / Goal Segmented Toggle */}
               <div
-                className="inline-flex items-center rounded-full border border-line bg-white p-0.5"
+                className="inline-flex items-center rounded-full border border-line/90 bg-pale p-0.5"
                 role="group"
                 aria-label="Response mode"
               >
                 {[
-                  ['quick', 'Quick'],
-                  ['deep', 'Detailed'],
-                  ['goal', 'Goal'],
-                ].map(([val, label]) => {
+                  ['quick', 'Quick', 'Fast answer or single action'],
+                  ['deep', 'Detailed', 'Thorough cross-table analysis'],
+                  ['goal', 'Goal', 'Keeps retrying and verifying until completed'],
+                ].map(([val, label, hint]) => {
                   const active = aiMode === val;
                   return (
                     <button
                       key={val}
                       type="button"
                       disabled={aiBusy}
+                      title={hint}
                       onClick={() => setAiMode(val)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition sm:px-2.5 ${
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                         active
                           ? val === 'goal'
-                            ? 'bg-brand text-white shadow-2xs'
-                            : 'bg-mint text-brand shadow-2xs'
+                            ? 'bg-brand text-white shadow-xs'
+                            : 'bg-white text-brand shadow-2xs ring-1 ring-line/80'
                           : 'text-muted hover:text-ink'
                       }`}
                     >
@@ -1420,13 +1433,12 @@ export function ChatPanel({
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-45 ${
                     openMenu === 'prompts'
                       ? 'border-brand bg-mint text-brand'
-                      : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                      : 'border-line bg-pale/60 text-muted hover:border-brand/30 hover:bg-white hover:text-ink'
                   }`}
                   title="Quick admin prompt starters"
                 >
                   <Zap size={11} />
-                  <span className="hidden xs:inline">Prompts</span>
-                  <span className="xs:hidden">Ideas</span>
+                  <span>Ideas</span>
                 </button>
 
                 {openMenu === 'prompts' && (
@@ -1462,11 +1474,12 @@ export function ChatPanel({
                 <button
                   type="button"
                   onClick={onStop}
-                  className="grid size-9 shrink-0 place-items-center rounded-full bg-danger text-white shadow-xs transition hover:bg-danger/90"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-danger px-3 text-[11px] font-semibold text-white shadow-xs transition hover:bg-danger/90"
                   title="Stop generating"
                   aria-label="Stop generating"
                 >
-                  <Square size={13} fill="currentColor" />
+                  <Square size={10} fill="currentColor" />
+                  <span>Stop</span>
                 </button>
               ) : (
                 <button
@@ -1474,10 +1487,14 @@ export function ChatPanel({
                   type="button"
                   onClick={() => sendChat()}
                   disabled={!chatText.trim()}
-                  className="grid size-9 shrink-0 place-items-center rounded-full bg-brand text-white shadow-xs transition hover:bg-brand-2 disabled:opacity-35"
+                  className={`grid size-8 shrink-0 place-items-center rounded-full transition ${
+                    chatText.trim()
+                      ? 'bg-brand text-white shadow-xs hover:bg-brand-2'
+                      : 'border border-line bg-pale text-muted disabled:opacity-100'
+                  }`}
                   aria-label="Send message"
                 >
-                  <ArrowUp size={16} />
+                  <ArrowUp size={15} />
                 </button>
               )}
             </div>
