@@ -296,8 +296,9 @@ export async function copyFormattedContent({ html, plain }) {
   }
 
   if (typeof document !== 'undefined') {
+    let box = null;
     try {
-      const box = document.createElement('div');
+      box = document.createElement('div');
       box.contentEditable = 'true';
       box.style.position = 'fixed';
       box.style.left = '-9999px';
@@ -310,10 +311,14 @@ export async function copyFormattedContent({ html, plain }) {
       sel.addRange(range);
       const ok = document.execCommand('copy');
       sel.removeAllRanges();
-      document.body.removeChild(box);
       if (ok) return true;
     } catch {
       // Fallback below
+    } finally {
+      // Use parentNode (not body.removeChild): extensions such as Grammarly
+      // may reparent nodes, which makes body.removeChild throw
+      // "The node to be removed is not a child of this node".
+      if (box && box.parentNode) box.parentNode.removeChild(box);
     }
   }
 

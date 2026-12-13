@@ -14,14 +14,20 @@ import {
   CheckSquare,
   ChevronRight,
   ClipboardList,
+  ArrowLeft,
+  CheckCircle2,
   CreditCard,
+  Eye,
+  EyeOff,
   GraduationCap,
   LayoutDashboard,
   Link,
   ListChecks,
   LoaderCircle,
+  Lock,
   LogIn,
   LogOut,
+  Mail,
   Menu,
   PhoneCall,
   Plus,
@@ -164,21 +170,53 @@ function readStore() {
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { error: null };
+    this.state = { error: null, retries: 0 };
   }
 
   static getDerivedStateFromError(error) {
     return { error };
   }
 
-  componentDidUpdate(prevProps) {
-    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ error: null });
+  componentDidCatch(error, info) {
+    // Keep the alarm visible in the console even when the fallback card
+    // replaces the section, so real bugs are traceable from this log.
+    console.error('[SYB Desk] Section crashed:', error, info?.componentStack || '');
+    // Browser extensions (Grammarly, autofill, translators...) sometimes
+    // rewrite React's DOM nodes while a section unmounts. React then
+    // throws inside its own commit ("Failed to execute 'removeChild'...")
+    // and the boundary catches it — but the section itself is healthy,
+    // so remounting it usually recovers cleanly on the first try.
+    const message = error?.message || '';
+    if (/removeChild|insertBefore|replaceChild|not a child of this node/i.test(message)) {
+      if (this.state.retries < 2) {
+        this.setState((s) => ({ error: null, retries: s.retries + 1 }));
+      }
     }
   }
 
+  componentDidUpdate(prevProps, prevState) {
+    // A healthy remount clears the retry budget so a later, unrelated
+    // crash still gets its own automatic recovery attempts.
+    if (prevState.error && !this.state.error && this.state.retries > 0) {
+      this.setState({ retries: 0 });
+    }
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null, retries: 0 });
+    }
+  }
+
+  retry = () => {
+    this.setState({ error: null, retries: 0 });
+  };
+
   render() {
     if (this.state.error) {
+      const message = this.state.error?.message || 'An unexpected issue interrupted this view.';
+      // Extension DOM tampering (see componentDidCatch) — after the
+      // automatic remounts are exhausted, show plain-English recovery
+      // instead of dumping the technical message on the user.
+      const isDomTamper =
+        /removeChild|insertBefore|replaceChild|not a child of this node/i.test(message);
       return (
         <div className="mx-auto my-8 max-w-lg rounded-2xl border border-danger/25 bg-white p-6 text-center shadow-sm">
           <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-danger/10 text-danger">
@@ -188,14 +226,16 @@ class ErrorBoundary extends React.Component {
             Could not open this section
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-muted">
-            {this.state.error?.message || 'An unexpected issue interrupted this view.'}
+            {isDomTamper
+              ? 'A browser extension changed this page and interrupted it. Please reload the page — if it keeps happening, turn off extensions like Grammarly for this site.'
+              : message}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {this.props.onGoHome && (
               <button
                 type="button"
                 onClick={() => {
-                  this.setState({ error: null });
+                  this.retry();
                   this.props.onGoHome();
                 }}
                 className="inline-flex h-9 items-center justify-center rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-2"
@@ -205,7 +245,7 @@ class ErrorBoundary extends React.Component {
             )}
             <button
               type="button"
-              onClick={() => this.setState({ error: null })}
+              onClick={this.retry}
               className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3.5 text-xs font-semibold text-ink transition hover:bg-pale"
             >
               Try again
@@ -325,6 +365,16 @@ function App() {
 
   // Cloud / Auth State
   const fileRef = useRef(null);
+  const PASSWORD_RECOVERY_FLAG = 'syb_password_recovery';
+  const [passwordRecovery, setPasswordRecovery] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      sessionStorage.getItem('syb_password_recovery') === '1'
+  );
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryError, setRecoveryError] = useState('');
   const [sync, setSync] = useState('Offline mode');
   const [backend, setBackend] = useState(null);
   const [authState, setAuthState] = useState({ ready: false, user: null, error: '', member: null });
@@ -458,6 +508,14 @@ function App() {
 
     const { data: sub } = client.auth.onAuthStateChange((event, session) => {
       const user = session?.user || null;
+      if (event === 'PASSWORD_RECOVERY') {
+        // Staff returned from the reset email link — keep them on the
+        // "set new password" screen instead of dropping into the app.
+        sessionStorage.setItem(PASSWORD_RECOVERY_FLAG, '1');
+        setPasswordRecovery(true);
+        setAuthState((s) => ({ ...s, ready: true, user, member: null }));
+        return;
+      }
       setAuthState((s) => ({ ...s, ready: true, user, member: user ? s.member : null }));
       if (event === 'SIGNED_IN' || !user) loadCloud(user);
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED') loadMemberRole(user);
@@ -2867,6 +2925,43 @@ function App() {
         busy={loginBusy}
         error={authState.error}
         onPreview={() => setPreviewMode(true)}
+        onForgotPassword={async (resetEmail) => {
+          const { error } = await backend.auth.resetPasswordForEmail(resetEmail, {
+            redirectTo: window.location.origin + window.location.pathname,
+          });
+          return { error: error?.message || null };
+        }}
+        recovery={passwordRecovery}
+        newPassword={newPassword}
+        setNewPassword={setNewPassword}
+        confirmPassword={confirmPassword}
+        setConfirmPassword={setConfirmPassword}
+        recoveryBusy={recoveryBusy}
+        recoveryError={recoveryError}
+        onSaveNewPassword={async () => {
+          setRecoveryError('');
+          if (newPassword.length < 6) {
+            setRecoveryError('New password must be at least 6 characters long.');
+            return;
+          }
+          if (newPassword !== confirmPassword) {
+            setRecoveryError('Passwords do not match. Please type them again.');
+            return;
+          }
+          setRecoveryBusy(true);
+          const { error } = await backend.auth.updateUser({ password: newPassword });
+          setRecoveryBusy(false);
+          if (error) {
+            setRecoveryError(friendlyAuthError(error.message));
+          } else {
+            sessionStorage.removeItem(PASSWORD_RECOVERY_FLAG);
+            setPasswordRecovery(false);
+            setNewPassword('');
+            setConfirmPassword('');
+            setAuthState((s) => ({ ...s, error: '' }));
+            setToast('Password updated — welcome back!');
+          }
+        }}
         onLogin={async () => {
           setLoginBusy(true);
           const { error } = await backend.auth.signInWithPassword({
@@ -3715,75 +3810,469 @@ function App() {
   );
 }
 
-function LoginScreen({ email, setEmail, password, setPassword, busy, error, onLogin, onPreview }) {
+function friendlyAuthError(error) {
+  if (!error) return '';
+  if (/invalid login credentials/i.test(error)) {
+    return 'That email or password is not correct. Please check both and try again.';
+  }
+  if (/email not confirmed/i.test(error)) {
+    return 'This account email is not confirmed yet. Please ask your administrator to confirm it.';
+  }
+  if (/too many requests|rate limit/i.test(error)) {
+    return 'Too many sign-in attempts. Please wait a minute, then try again.';
+  }
+  if (/failed to fetch|network/i.test(error)) {
+    return 'Could not reach the sign-in server. Check your internet connection and try again.';
+  }
+  if (/user not found/i.test(error)) {
+    return 'No account was found for this email. Please check the spelling, or ask your administrator.';
+  }
+  return error;
+}
+
+function LoginScreen({
+  email,
+  setEmail,
+  password,
+  setPassword,
+  busy,
+  error,
+  onLogin,
+  onPreview,
+  onForgotPassword,
+  recovery,
+  newPassword,
+  setNewPassword,
+  confirmPassword,
+  setConfirmPassword,
+  recoveryBusy,
+  recoveryError,
+  onSaveNewPassword,
+}) {
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [dismissedError, setDismissedError] = useState(false);
+  const [view, setView] = useState('signin'); // signin | forgot | sent
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
+
+  useEffect(() => {
+    setDismissedError(false);
+  }, [error]);
+
+  const visibleError = dismissedError ? '' : friendlyAuthError(error);
+  const showForgot = typeof onForgotPassword === 'function';
+
+  const checkCapsLock = (e) => {
+    setCapsLockOn(Boolean(e.getModifierState?.('CapsLock')));
+  };
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setResetError('');
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setResetError('Please enter your email address first.');
+      return;
+    }
+    setResetBusy(true);
+    const result = await onForgotPassword(cleanEmail);
+    setResetBusy(false);
+    if (result?.error) {
+      setResetError(friendlyAuthError(result.error));
+    } else {
+      setView('sent');
+    }
+  };
+
+  const inputCls =
+    'h-11 w-full rounded-xl border border-line bg-pale pl-10 pr-3 text-sm text-ink outline-none transition placeholder:text-muted focus:border-brand-2 focus:bg-white focus:ring-4 focus:ring-mint';
+
   return (
-    <div className="grid min-h-screen place-items-center bg-pale px-5 py-10">
-      <div className="w-full max-w-[400px] rounded-2xl border border-line bg-white p-8 shadow-[0_30px_70px_-30px_rgba(23,77,63,0.3)]">
-        <div className="flex items-center gap-3">
-          <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="h-11 w-11 object-contain" />
-          <div className="leading-tight">
-            <div className="text-[10px] font-bold tracking-[1.5px] text-muted">SYB HEDAYAT</div>
-            <div className="text-[13px] font-semibold text-ink">Academy Desk</div>
-          </div>
-        </div>
-        <h1 className="mt-7 font-display text-[26px] font-extrabold tracking-tight text-ink">
-          Welcome back
-        </h1>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
-          Sign in with an account assigned by your administrator.
-        </p>
-        <form
-          className="mt-6 space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onLogin();
-          }}
-        >
-          <label className="block">
-            <span className="text-[11px] font-semibold text-ink">Email address</span>
-            <input
-              className="mt-1.5 h-11 w-full rounded-lg border border-line bg-pale px-3 text-[13px] text-ink outline-none transition focus:border-brand-2 focus:bg-white focus:ring-2 focus:ring-mint"
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </label>
-          <label className="block">
-            <span className="text-[11px] font-semibold text-ink">Password</span>
-            <input
-              className="mt-1.5 h-11 w-full rounded-lg border border-line bg-pale px-3 text-[13px] text-ink outline-none transition focus:border-brand-2 focus:bg-white focus:ring-2 focus:ring-mint"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </label>
-          {error && (
-            <div className="rounded-lg border border-danger/20 bg-danger/10 px-3 py-2 text-[11px] font-medium text-danger">
-              {error}
+    <div className="flex min-h-screen items-center justify-center bg-pale px-4 py-6 sm:px-5 sm:py-10">
+      <div className="flex w-full min-w-0 max-w-[880px] flex-col overflow-hidden rounded-3xl shadow-[0_30px_70px_-30px_rgba(23,77,63,0.3)] ring-1 ring-line md:flex-row">
+        {/* Brand panel — hidden on small screens, form leads there */}
+        <div className="relative hidden w-[42%] shrink-0 flex-col justify-between overflow-hidden bg-brand p-8 text-white md:flex">
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 place-items-center rounded-2xl bg-white shadow-sm">
+              <img src="/Hedayat-favicon.png" alt="" className="size-7 object-contain" />
+            </span>
+            <div className="leading-tight">
+              <div className="text-[10px] font-bold tracking-[1.5px] text-white/60">SYB HEDAYAT</div>
+              <div className="font-display text-[15px] font-bold">Academy Desk</div>
             </div>
+          </div>
+
+          <div>
+            <h2 className="font-display text-[28px] font-extrabold leading-[1.15] tracking-tight">
+              Your academy,
+              <br />
+              beautifully organized.
+            </h2>
+            <p className="mt-3 max-w-[300px] text-[13px] leading-relaxed text-white/70">
+              Attendance, schedules, fees and student progress — all in one calm desk.
+            </p>
+            <ul className="mt-6 space-y-2.5 text-[12px] font-medium text-white/85">
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="shrink-0 text-mint" /> Daily attendance & coverups
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="shrink-0 text-mint" /> Students, demos & follow-ups
+              </li>
+              <li className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="shrink-0 text-mint" /> Fees & teacher payouts
+              </li>
+            </ul>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-white/50">
+            Staff only · Public sign-up is disabled
+          </p>
+        </div>
+
+        {/* Form panel */}
+        <div className="flex min-w-0 flex-1 flex-col justify-center bg-white p-6 selection:bg-mint selection:text-ink sm:p-8 md:p-10">
+          {/* Compact brand row for mobile */}
+          <div className="mb-6 flex items-center gap-3 md:hidden">
+            <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="h-10 w-10 object-contain" />
+            <div className="leading-tight">
+              <div className="text-[10px] font-bold tracking-[1.5px] text-muted">SYB HEDAYAT</div>
+              <div className="font-display text-sm font-bold text-ink">Academy Desk</div>
+            </div>
+          </div>
+
+          {recovery ? (
+            <>
+              <h1 className="font-display text-[26px] font-extrabold tracking-tight text-ink">
+                Set a new password
+              </h1>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                Choose a new password for your staff account. You will stay signed in afterwards.
+              </p>
+              <form
+                className="mt-6 space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSaveNewPassword();
+                }}
+              >
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-ink">New password</span>
+                  <span className="relative mt-1.5 block">
+                    <Lock
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      className={`${inputCls} pr-11`}
+                      type={showNewPassword ? 'text' : 'password'}
+                      name="new-password"
+                      autoComplete="new-password"
+                      placeholder="Minimum 6 characters"
+                      autoFocus
+                      value={newPassword}
+                      onChange={(e) => {
+                        setNewPassword(e.target.value);
+                        setRecoveryError('');
+                      }}
+                      onKeyDown={checkCapsLock}
+                      onKeyUp={checkCapsLock}
+                      onBlur={() => setCapsLockOn(false)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((v) => !v)}
+                      className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted outline-none transition hover:bg-mint hover:text-ink focus-visible:ring-2 focus-visible:ring-mint"
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showNewPassword}
+                      title={showNewPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showNewPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </span>
+                  {capsLockOn && (
+                    <span className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-gold">
+                      <AlertTriangle size={12} className="shrink-0" /> Caps Lock is on
+                    </span>
+                  )}
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-ink">Confirm new password</span>
+                  <span className="relative mt-1.5 block">
+                    <Lock
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      className={`${inputCls} pr-11`}
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      name="confirm-password"
+                      autoComplete="new-password"
+                      placeholder="Type the new password again"
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        setRecoveryError('');
+                      }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted outline-none transition hover:bg-mint hover:text-ink focus-visible:ring-2 focus-visible:ring-mint"
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showConfirmPassword}
+                      title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </span>
+                </label>
+                {recoveryError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-danger/20 bg-danger/10 px-3 py-2.5 text-[12px] font-medium text-danger"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>{recoveryError}</span>
+                  </div>
+                )}
+                <button
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-sm font-semibold text-white shadow-sm transition hover:bg-brand-2 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={recoveryBusy}
+                >
+                  {recoveryBusy ? (
+                    <>
+                      <LoaderCircle className="animate-spin" size={16} /> Saving…
+                    </>
+                  ) : (
+                    'Save new password'
+                  )}
+                </button>
+              </form>
+            </>
+          ) : view === 'sent' ? (
+            <div className="flex h-full flex-col items-center justify-center py-8 text-center">
+              <span className="grid size-14 place-items-center rounded-full bg-mint text-brand">
+                <Mail size={24} />
+              </span>
+              <h1 className="mt-5 font-display text-[22px] font-extrabold tracking-tight text-ink">
+                Check your inbox
+              </h1>
+              <p className="mt-2 max-w-[320px] text-[13px] leading-relaxed text-muted">
+                If an account exists for <b className="text-ink">{email.trim()}</b>, we sent a
+                password reset link to it. Open the link to choose a new password.
+              </p>
+              <button
+                type="button"
+                onClick={() => setView('signin')}
+                className="mt-5 inline-flex items-center gap-1.5 text-[12px] font-semibold text-brand-2 underline-offset-2 hover:underline"
+              >
+                <ArrowLeft size={13} /> Back to sign in
+              </button>
+            </div>
+          ) : view === 'forgot' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setView('signin');
+                  setResetError('');
+                }}
+                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-brand-2 underline-offset-2 hover:underline"
+              >
+                <ArrowLeft size={13} /> Back to sign in
+              </button>
+              <h1 className="mt-5 font-display text-[26px] font-extrabold tracking-tight text-ink">
+                Forgot password?
+              </h1>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                Enter the email on your staff account and we will send you a link to set a new
+                password.
+              </p>
+              <form className="mt-6 space-y-4" onSubmit={handleForgotSubmit}>
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-ink">Email address</span>
+                  <span className="relative mt-1.5 block">
+                    <Mail
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      className={inputCls}
+                      type="email"
+                      name="email"
+                      inputMode="email"
+                      autoComplete="username"
+                      autoFocus
+                      placeholder="you@academy.com"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setResetError('');
+                      }}
+                      required
+                    />
+                  </span>
+                </label>
+                {resetError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-danger/20 bg-danger/10 px-3 py-2.5 text-[12px] font-medium text-danger"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>{resetError}</span>
+                  </div>
+                )}
+                <button
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-sm font-semibold text-white shadow-sm transition hover:bg-brand-2 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={resetBusy}
+                >
+                  {resetBusy ? (
+                    <>
+                      <LoaderCircle className="animate-spin" size={16} /> Sending…
+                    </>
+                  ) : (
+                    'Send reset link'
+                  )}
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <h1 className="font-display text-[26px] font-extrabold tracking-tight text-ink">
+                Welcome back
+              </h1>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+                Sign in with an account assigned by your administrator.
+              </p>
+              <form
+                className="mt-6 space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onLogin();
+                }}
+              >
+                <label className="block">
+                  <span className="text-[11px] font-semibold text-ink">Email address</span>
+                  <span className="relative mt-1.5 block">
+                    <Mail
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      className={inputCls}
+                      type="email"
+                      name="email"
+                      inputMode="email"
+                      autoComplete="username"
+                      autoFocus
+                      placeholder="you@academy.com"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setDismissedError(true);
+                      }}
+                      required
+                    />
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-ink">Password</span>
+                    {showForgot && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setView('forgot');
+                          setResetError('');
+                        }}
+                        className="text-[11px] font-semibold text-brand-2 underline-offset-2 hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </span>
+                  <span className="relative mt-1.5 block">
+                    <Lock
+                      size={16}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                    />
+                    <input
+                      className={`${inputCls} pr-11`}
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete="current-password"
+                      placeholder="Your password"
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        setDismissedError(true);
+                      }}
+                      onKeyDown={checkCapsLock}
+                      onKeyUp={checkCapsLock}
+                      onBlur={() => setCapsLockOn(false)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg text-muted outline-none transition hover:bg-mint hover:text-ink focus-visible:ring-2 focus-visible:ring-mint"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </span>
+                  {capsLockOn && (
+                    <span className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-gold">
+                      <AlertTriangle size={12} className="shrink-0" /> Caps Lock is on
+                    </span>
+                  )}
+                </label>
+                {visibleError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-danger/20 bg-danger/10 px-3 py-2.5 text-[12px] font-medium text-danger"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>{visibleError}</span>
+                  </div>
+                )}
+                <button
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-sm font-semibold text-white shadow-sm transition hover:bg-brand-2 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <>
+                      <LoaderCircle className="animate-spin" size={16} /> Signing in…
+                    </>
+                  ) : (
+                    <>
+                      <LogIn size={16} /> Sign in
+                    </>
+                  )}
+                </button>
+              </form>
+              {onPreview && (
+                <button
+                  className="mt-4 w-full text-center text-[12px] font-semibold text-brand-2 underline-offset-2 hover:underline"
+                  onClick={onPreview}
+                >
+                  Continue without signing in (preview only)
+                </button>
+              )}
+              <p className="mt-6 border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
+                New accounts are created by your administrator in Staff Access. Public sign-up is
+                disabled.
+              </p>
+            </>
           )}
-          <button
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand text-[13px] font-semibold text-white shadow-sm transition hover:bg-brand-2 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={busy}
-          >
-            {busy ? <LoaderCircle className="animate-spin" size={16} /> : null} Sign in
-          </button>
-        </form>
-        {onPreview && (
-          <button
-            className="mt-4 w-full text-center text-[11px] font-semibold text-brand-2 underline-offset-2 hover:underline"
-            onClick={onPreview}
-          >
-            Continue without signing in (preview only)
-          </button>
-        )}
-        <p className="mt-6 border-t border-line pt-4 text-center text-[10px] leading-relaxed text-muted">
-          New accounts are created by your administrator. Public sign-up is disabled.
-        </p>
+        </div>
       </div>
     </div>
   );
