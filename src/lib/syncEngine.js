@@ -984,6 +984,82 @@ export function getTeacherSummary(teacher, data) {
   };
 }
 
+/**
+ * Detailed, synced view of a teacher's assigned students and weekly classes.
+ * Students are the union of (a) enrolled Students whose teacher field matches
+ * and (b) students linked through this teacher's active/review weekly slots.
+ * Classes are this teacher's active/review weekly slots, each enriched with
+ * the synced student record (course, payment, status) when found.
+ */
+export function getTeacherStudentsAndClasses(teacher, data) {
+  if (!teacher) return { students: [], slots: [], demos: [], todaySessions: [] };
+  const tNorm = normalize(teacher.name);
+  const allStudents = data?.students || [];
+  const slots = (data?.slots || [])
+    .filter((sl) => tNorm && normalize(sl.teacher) === tNorm && ['Active', 'Review'].includes(sl.status))
+    .slice()
+    .sort(
+      (a, b) =>
+        WEEKDAYS.indexOf(a.weekday) - WEEKDAYS.indexOf(b.weekday) ||
+        String(a.time || '').localeCompare(String(b.time || '')) ||
+        String(a.studentName || '').localeCompare(String(b.studentName || ''))
+    );
+
+  const byKey = new Map();
+  const addStudent = (stu, extra = {}) => {
+    if (!stu || !stu.name) return;
+    const key = stu.id ? `id:${stu.id}` : `name:${normalize(stu.name)}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      existing._fromStudentRecord = existing._fromStudentRecord || extra._fromStudentRecord;
+      existing._fromSlot = existing._fromSlot || extra._fromSlot;
+      return;
+    }
+    byKey.set(key, { ...stu, ...extra });
+  };
+
+  allStudents
+    .filter((s) => tNorm && normalize(s.teacher) === tNorm && s.status === 'Enrolled')
+    .forEach((s) => addStudent(s, { _fromStudentRecord: true }));
+
+  slots.forEach((sl) => {
+    const stu =
+      findStudentFor(allStudents, sl.studentId) ||
+      (sl.studentName ? findStudentFor(allStudents, sl.studentName) : null);
+    if (stu) {
+      addStudent(stu, { _fromSlot: true });
+    } else if (sl.studentName) {
+      addStudent(
+        { id: sl.studentId || '', name: sl.studentName, status: 'Enrolled' },
+        { _fromSlot: true }
+      );
+    }
+  });
+
+  const students = [...byKey.values()].sort((a, b) =>
+    String(a.name || '').localeCompare(String(b.name || ''))
+  );
+
+  const enrichedSlots = slots.map((sl) => {
+    const stu =
+      findStudentFor(allStudents, sl.studentId) ||
+      (sl.studentName ? findStudentFor(allStudents, sl.studentName) : null);
+    return {
+      ...sl,
+      student: stu || null,
+      studentDisplayName: stu?.name || sl.studentName || 'Student',
+    };
+  });
+
+  const summary = getTeacherSummary(teacher, data);
+  return {
+    students,
+    slots: enrichedSlots,
+    demos: summary?.upcomingDemos || [],
+    todaySessions: summary?.todaySessions || [],
+  };
+}
+
 export function checkTeacherAvailability(
   data,
   teacherName,

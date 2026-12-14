@@ -188,6 +188,10 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss(), localAiProxyPlugin(), localZoomProxyPlugin(), localStaffProxyPlugin()],
     server: {
+      watch: {
+        // Editors save files atomically through temp dirs; watching them can throw EBUSY on Windows.
+        ignored: ['**/.*.tmpdir/**', '**/*.tmp'],
+      },
       proxy: {
         '/api/whatsapp': {
           target: whatsappBotTarget,

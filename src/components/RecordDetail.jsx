@@ -11,6 +11,7 @@ import {
   MessageCircle,
   PhoneCall,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   UserCheck,
@@ -18,13 +19,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { TABLES, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import { TABLES, WEEKDAYS, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import { buildDemoShareContent } from '../lib/demoShare.js';
 import { copyFormattedContent } from '../lib/richCopy.js';
 import {
   checkTeacherAvailability,
   getStudentMissingEnrollmentFields,
   getStudentSummary,
+  getTeacherStudentsAndClasses,
   getTeacherSummary,
   isPaymentConfirmed,
 } from '../lib/syncEngine.js';
@@ -55,6 +57,9 @@ export function RecordDetail({
   const [copiedPayment, setCopiedPayment] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedDemoInfo, setCopiedDemoInfo] = useState(false);
+  const [teacherDetailTab, setTeacherDetailTab] = useState('students');
+  const [teacherStudentQuery, setTeacherStudentQuery] = useState('');
+  const [teacherClassDay, setTeacherClassDay] = useState('All');
   const bodyScrollRef = useRef(null);
 
   const studentSummary = useMemo(
@@ -64,6 +69,26 @@ export function RecordDetail({
   const teacherSummary = useMemo(
     () => (table === 'teachers' ? getTeacherSummary(row, data) : null),
     [table, row, data]
+  );
+  const teacherStudentsAndClasses = useMemo(
+    () => (table === 'teachers' ? getTeacherStudentsAndClasses(row, data) : null),
+    [table, row, data]
+  );
+  const teacherStudents = teacherStudentsAndClasses?.students || [];
+  const teacherSlots = teacherStudentsAndClasses?.slots || [];
+  const teacherDemos = teacherStudentsAndClasses?.demos || [];
+  const filteredTeacherStudents = useMemo(() => {
+    const q = teacherStudentQuery.trim().toLowerCase();
+    if (!q) return teacherStudents;
+    return teacherStudents.filter((st) =>
+      [st.name, st.course, st.status, st.payment, st.plan].some((v) =>
+        String(v || '').toLowerCase().includes(q)
+      )
+    );
+  }, [teacherStudents, teacherStudentQuery]);
+  const filteredTeacherSlots = useMemo(
+    () => (teacherClassDay === 'All' ? teacherSlots : teacherSlots.filter((sl) => sl.weekday === teacherClassDay)),
+    [teacherSlots, teacherClassDay]
   );
   const demoAvail = useMemo(
     () =>
@@ -92,6 +117,9 @@ export function RecordDetail({
 
   useEffect(() => {
     setConfirmDelete(false);
+    setTeacherStudentQuery('');
+    setTeacherClassDay('All');
+    setTeacherDetailTab('students');
     if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
   }, [row?.id, table]);
 
@@ -171,7 +199,7 @@ export function RecordDetail({
           </div>
           <h2 className="font-display text-base font-bold text-ink">{displayName}</h2>
           <span className="mt-0.5 block text-xs text-muted">
-            {row.id} · {cfg.singular}
+            {table === 'teachers' ? cfg.singular : `${row.id} · ${cfg.singular}`}
           </span>
           <div className="mt-3 space-y-2">
             <div className="flex justify-center">
@@ -609,12 +637,12 @@ export function RecordDetail({
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-line bg-white py-2">
                 <b className="block font-display text-sm text-brand">
-                  {teacherSummary.students.length}
+                  {teacherStudents.length}
                 </b>
                 <span className="text-[10px] text-muted">Students</span>
               </div>
               <div className="rounded-lg border border-line bg-white py-2">
-                <b className="block font-display text-sm text-ink">{teacherSummary.slots.length}</b>
+                <b className="block font-display text-sm text-ink">{teacherSlots.length}</b>
                 <span className="text-[10px] text-muted">Weekly classes</span>
               </div>
               <div className="rounded-lg border border-line bg-white py-2">
@@ -644,32 +672,168 @@ export function RecordDetail({
                 <span className="text-[10px] text-muted">Punctuality</span>
               </div>
             </div>
-            {teacherSummary.students.length > 0 && (
-              <div>
-                <span className="mb-1.5 block text-[11px] font-semibold text-muted">
-                  Assigned Students
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {teacherSummary.students.map((st) =>
-                    go ? (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => openStudent(st.id || st.name)}
-                        className="rounded-md border border-line bg-white px-2 py-1 text-[11px] font-medium text-brand-2 transition hover:border-brand/30 hover:bg-mint/40 hover:text-brand"
-                      >
-                        {st.name}
-                      </button>
-                    ) : (
-                      <span
-                        key={st.id}
-                        className="rounded-md border border-line bg-white px-2 py-1 text-[11px] font-medium text-ink"
-                      >
-                        {st.name}
-                      </span>
-                    )
-                  )}
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-pale p-0.5" role="tablist" aria-label="Teacher students and classes">
+              {[
+                ['students', `Students (${teacherStudents.length})`],
+                ['classes', `Classes (${teacherSlots.length})`],
+                ['demos', `Demos (${teacherDemos.length})`],
+              ].map(([tabKey, label]) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={teacherDetailTab === tabKey}
+                  onClick={() => setTeacherDetailTab(tabKey)}
+                  className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${teacherDetailTab === tabKey ? 'bg-white text-brand shadow-xs' : 'text-muted hover:text-ink'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {teacherDetailTab === 'students' && (
+              <div className="space-y-2">
+                <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5">
+                  <Search size={13} className="shrink-0 text-muted" />
+                  <input
+                    value={teacherStudentQuery}
+                    onChange={(e) => setTeacherStudentQuery(e.target.value)}
+                    placeholder="Search students…"
+                    className="w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted"
+                  />
                 </div>
+                {teacherStudents.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No students assigned to this teacher yet. Students appear here automatically when they are enrolled with this teacher or have weekly classes with them.
+                  </p>
+                ) : filteredTeacherStudents.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs text-muted">No assigned students match this search.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredTeacherStudents.map((st) => {
+                      const stSlots = teacherSlots.filter(
+                        (sl) => (st.id && sl.studentId === st.id) || normalize(sl.studentName) === normalize(st.name)
+                      );
+                      const inner = (
+                        <>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-mint text-[11px] font-bold text-brand">
+                              {String(st.name || '?')[0]?.toUpperCase()}
+                            </span>
+                            <span className="min-w-0">
+                              <b className="block truncate text-xs font-semibold text-ink">{st.name}</b>
+                              <small className="block truncate text-[11px] text-muted">
+                                {[st.course, st.plan, `${stSlots.length} weekly class${stSlots.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · ')}
+                              </small>
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {st.payment && <Badge status={st.payment} className="px-1.5 py-0 text-[10px]">{st.payment}</Badge>}
+                            {st.status && st.status !== 'Enrolled' && <Badge status={st.status} className="px-1.5 py-0 text-[10px]">{st.status}</Badge>}
+                            <ExternalLink size={12} className="text-muted" />
+                          </span>
+                        </>
+                      );
+                      return go ? (
+                        <button
+                          key={st.id || st.name}
+                          type="button"
+                          onClick={() => openStudent(st.id || st.name)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-2 text-left transition hover:border-brand/30 hover:bg-mint/25"
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div key={st.id || st.name} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-2">
+                          {inner}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {teacherDetailTab === 'classes' && (
+              <div className="space-y-2" role="tabpanel" aria-label="Teacher weekly classes">
+                <select
+                  value={teacherClassDay}
+                  onChange={(e) => setTeacherClassDay(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2"
+                  aria-label="Filter classes by day"
+                >
+                  <option value="All">All days</option>
+                  {WEEKDAYS.map((day) => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+                {teacherSlots.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No weekly classes for this teacher yet. Classes appear here automatically from the weekly schedule.
+                  </p>
+                ) : filteredTeacherSlots.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs text-muted">No classes on this day.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredTeacherSlots.map((sl) => (
+                      <div key={sl.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          {go ? (
+                            <button
+                              type="button"
+                              onClick={() => openStudent(sl.student?.id || sl.studentId || sl.studentName)}
+                              className="min-w-0 truncate text-left font-semibold text-brand-2 hover:text-brand hover:underline"
+                              title="Open student details"
+                            >
+                              {sl.studentDisplayName}
+                            </button>
+                          ) : (
+                            <b className="min-w-0 truncate font-semibold text-ink">{sl.studentDisplayName}</b>
+                          )}
+                          <Badge status={sl.status} className="px-1.5 py-0 text-[10px]">{sl.status || 'Active'}</Badge>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                          <span className="truncate">
+                            {[sl.weekday, sl.student?.course, sl.student?.plan].filter(Boolean).join(' · ')}
+                          </span>
+                          <TimeTag t={sl.time} compact />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {go && (
+                  <button
+                    type="button"
+                    onClick={() => go('Schedule', { scheduleTab: 'Weekly' })}
+                    className="w-full rounded-lg border border-line bg-white px-2.5 py-2 text-center text-[11px] font-semibold text-brand-2 transition hover:border-brand/30 hover:bg-mint/25 hover:text-brand"
+                  >
+                    Open full weekly schedule
+                  </button>
+                )}
+              </div>
+            )}
+
+            {teacherDetailTab === 'demos' && (
+              <div className="space-y-1.5" role="tabpanel" aria-label="Teacher upcoming demos">
+                {teacherDemos.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No upcoming demos assigned to this teacher.
+                  </p>
+                ) : (
+                  teacherDemos.map((dm) => (
+                    <div key={dm.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <b className="min-w-0 truncate font-semibold text-ink">{dm.name || 'Demo student'}</b>
+                        <Badge status={dm.status} className="px-1.5 py-0 text-[10px]">{dm.status || 'Scheduled'}</Badge>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted">
+                        <span>{prettyDate(dm.date)}</span>
+                        <TimeTag t={dm.time} compact />
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>
@@ -705,7 +869,7 @@ export function RecordDetail({
         {/* Field List */}
         <div className="mt-5 divide-y divide-line">
           {cfg.fields.map(([key, label]) =>
-            row[key] !== undefined && row[key] !== '' ? (
+            !(table === 'teachers' && key === 'id') && row[key] !== undefined && row[key] !== '' ? (
               <div key={key} className="py-2.5">
                 <span className="block text-[11px] font-medium text-muted">{label}</span>
                 <b className="mt-0.5 block break-words text-xs font-semibold text-ink">

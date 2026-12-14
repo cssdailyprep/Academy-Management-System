@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { TABLES, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
-import { checkTeacherAvailability, getFollowUpPipeline } from '../lib/syncEngine.js';
+import { checkTeacherAvailability, getFollowUpPipeline, getTeacherStudentsAndClasses } from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { RecordDetail } from './RecordDetail.jsx';
 import {
@@ -145,14 +145,16 @@ function getTableSortConfig(table) {
         defaultSort: { key: 'name', dir: 'asc' },
         primarySortKey: 'name',
         columns: [
-          { key: 'id', label: 'STAFF ID', sortKey: 'id' },
+          { key: 'studentsCount', label: 'STUDENTS', sortKey: 'studentsCount', defaultDir: 'desc', getValue: (r) => r._studentsCount || 0 },
+          { key: 'classesCount', label: 'WEEKLY CLASSES', sortKey: 'classesCount', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
           { key: 'subjects', label: 'SUBJECTS', sortKey: 'subjects' },
           { key: 'zoom', label: 'ZOOM ACCOUNT', sortKey: 'zoom' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
           { key: 'name', label: 'Teacher Name', type: 'text', getValue: (r) => r.name || r.id },
-          { key: 'id', label: 'Staff ID', type: 'text', getValue: (r) => r.id },
+          { key: 'studentsCount', label: 'Assigned Students', type: 'number', defaultDir: 'desc', getValue: (r) => r._studentsCount || 0 },
+          { key: 'classesCount', label: 'Weekly Classes', type: 'number', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
           { key: 'subjects', label: 'Subjects', type: 'text', getValue: (r) => r.subjects },
           { key: 'zoom', label: 'Zoom Account', type: 'text', getValue: (r) => r.zoom },
           { key: 'status', label: 'Status', type: 'text', getValue: (r) => r.status || 'Active' },
@@ -330,7 +332,17 @@ export function RecordsPage({
   }, [table, rows]);
 
   const visible = useMemo(() => {
-    const safeRows = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
+    let safeRows = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
+    if (table === 'teachers' && data) {
+      safeRows = safeRows.map((r) => {
+        const detail = getTeacherStudentsAndClasses(r, data);
+        return {
+          ...r,
+          _studentsCount: detail.students.length,
+          _classesCount: detail.slots.length,
+        };
+      });
+    }
     const filtered = safeRows
       .filter(
         (r) =>
@@ -377,7 +389,7 @@ export function RecordsPage({
       });
 
     return sortItems(filtered, sort, sortCfg.options);
-  }, [rows, query, filter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
+  }, [rows, data, query, filter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
 
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const safePage = Math.min(pageIndex, totalPages);
@@ -524,7 +536,8 @@ export function RecordsPage({
     }
     if (table === 'teachers') {
       return [
-        row.id,
+        <span key="sc" className="font-semibold text-ink">{typeof row._studentsCount === 'number' ? row._studentsCount : 0}</span>,
+        <span key="cc" className="font-semibold text-ink">{typeof row._classesCount === 'number' ? row._classesCount : 0}</span>,
         row.subjects || '—',
         row.zoom || '—',
         <Badge key="st" status={row.status}>
@@ -910,7 +923,12 @@ export function RecordsPage({
                           </div>
                           <div className="min-w-0">
                             <b className="block truncate text-sm font-bold text-ink">{name}</b>
-                            <small className="text-[11px] text-muted">{row.id}</small>
+                            {table !== 'teachers' && <small className="text-[11px] text-muted">{row.id}</small>}
+                            {table === 'teachers' && (
+                              <small className="text-[11px] text-muted">
+                                {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
+                              </small>
+                            )}
                           </div>
                         </div>
                         <Badge status={row.status || row.studentMark || 'Active'}>
@@ -920,6 +938,7 @@ export function RecordsPage({
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                         {row.course && <span>{row.course}</span>}
                         {row.teacher && <span>Teacher: {row.teacher}</span>}
+                        {table === 'teachers' && row.subjects && <span>{row.subjects}</span>}
                         {table === 'students' && (row.payment || row.fee) && (
                           <span>
                             {row.payment || '—'}
@@ -1002,11 +1021,17 @@ export function RecordsPage({
                                 <b className="block max-w-[165px] truncate font-semibold text-ink">
                                   {name}
                                 </b>
+                                {table === 'teachers' ? (
+                                  <small className="block text-[10px] text-muted">
+                                    {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
+                                  </small>
+                                ) : (
                                 <small className="block text-[10px] text-muted">
                                   {row.id}
                                   {row.roll ? ` · ${row.roll}` : ''}
                                   {table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? ' · Needs check' : ''}
                                 </small>
+                                )}
                               </div>
                             </div>
                           </td>

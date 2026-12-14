@@ -79,6 +79,8 @@ _(No custom system requirements added yet. Add entries here whenever the user de
 
 - **Conducted Regular & Coverup Classes Only**: Pay counts only conducted non-demo classes (`!cancelled`, `studentMark === 'Present'`, `teacherMark === 'Present'`, `conducted !== false`). Teacher attendance alone is not payable; demos are unpaid; it tracks punctuality only.
 - **Dedicated `Teacher Payouts` Page**: Shows payable conducted classes, non-conducted classes, unpaid demos, punctuality %, breakdown, month/all-time filter, and `.xlsx` export.
+- **Teachers List — No Staff ID; Students & Classes Counts**: The Teachers page never shows a teacher's Staff ID (no column, nothing under the teacher name) — instead it shows assigned-student and weekly-class counts, sortable by both. The field stays in records/forms/imports only.
+- **Teacher Detail — Assigned Students & Classes (Synced)**: Opening a teacher shows their synced assigned students (Enrolled students with that teacher ∪ students in their weekly classes) with course/plan/payment and a search box; every student is clickable into their full student details. It also lists their weekly classes grouped by day (clickable to the student) and upcoming demos, all derived live via `getTeacherStudentsAndClasses` so edits elsewhere stay synced.
 
 ### 3.5 Demo Status, Follow-ups, Enrollment Payment Gate & Pending Tasks
 
@@ -154,3 +156,4 @@ _(Add user-defined role, access control, and permission requirements here.)_
 
 - Older entries are archived in [docs/change-log.md](docs/change-log.md).
 - **2026-12-12**: Added **Goal Mode** (`goalEngine.js`) in SYB Agent: endless retry/reconnect/auto-resume, direct execution with Undo, 2-layer verification & auto-fix loop, and 2-attempt Normal Mode action repair; synced all AI rules.
+- **2026-12-14**: Teachers page no longer shows Staff ID (shows students/weekly-class counts instead); teacher detail now lists synced assigned students (clickable), weekly classes by day, and upcoming demos via `getTeacherStudentsAndClasses`; SYB Agent snapshot/prompt synced.

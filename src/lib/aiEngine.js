@@ -32,6 +32,7 @@ import {
   getPendingAttendance,
   getScheduleConflicts,
   getTeacherPayoutReport,
+  getTeacherStudentsAndClasses,
   markAllPresentForDate,
   markFollowUpNotJoining,
   markSessionFields,
@@ -205,12 +206,22 @@ export function aiDataSnapshot(data, context = {}) {
     const tStudents = (data.students || []).filter(
       (s) => s.status === 'Enrolled' && normalize(s.teacher) === tNorm
     );
+    const detailed = getTeacherStudentsAndClasses(t, data);
     return {
       name: t.name,
       subjects: t.subjects,
       languages: t.languages,
-      studentsCount: tStudents.length,
-      weeklyClassesCount: tSlots.length,
+      studentsCount: detailed.students.length,
+      weeklyClassesCount: detailed.slots.length,
+      studentNames: detailed.students.map((s) => s.name).filter(Boolean),
+      weeklyClasses: detailed.slots.slice(0, 30).map((sl) => ({
+        student: sl.studentDisplayName || sl.studentName || '',
+        weekday: sl.weekday || '',
+        time: sl.time || '',
+        status: sl.status || '',
+      })),
+      upcomingDemosCount: detailed.demos.length,
+      todayClassesCount: detailed.todaySessions.length,
       busySlots: tSlots.slice(0, 20).map((sl) => `${String(sl.weekday || '').slice(0, 3)} ${sl.time || ''}`.trim()),
     };
   });
@@ -561,6 +572,7 @@ RESPONSE STYLE (CRITICAL):
 - PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
 - COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
 - FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads, slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
+- TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked kin bachon ko teacher parha raha hai / teacher's students / teacher's classes, answer from that synced list and always name students properly. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
 - ZOOM MEETINGS, LINKS & AUTO ATTENDANCE: Use create_zoom_meeting to create a real Zoom meeting for a demo or class; when the admin also asks to inform people, set sendLinks:true (or use send_zoom_links for an existing meeting). Always name the student and teacher properly. Attendance is auto-marked ONLY when both the teacher and the student join a SYB Zoom meeting for at least 5 minutes (snapshot zoomMeetings shows attendanceApplied/attendanceNote). If a class happened directly on the teacher's own Zoom call outside the system, there are no participants to verify - tell the admin to mark that attendance manually in Attendance. Never claim a Zoom meeting or link was created/sent unless the action was really applied.
