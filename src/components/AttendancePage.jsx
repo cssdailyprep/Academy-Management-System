@@ -1218,10 +1218,10 @@ export function AttendancePage({
                     onClick={() => onOpenStudentCalendar?.(student)}
                     className="group cursor-pointer transition hover:bg-mint/25"
                   >
-                    <td className="px-4 py-3 font-semibold text-ink">
-                      <div className="flex items-center gap-2">
+                    <td className="max-w-0 overflow-hidden px-4 py-3 font-semibold text-ink">
+                      <div className="flex min-w-0 items-center gap-2">
                         <CalendarDays size={14} className="shrink-0 text-brand opacity-70 group-hover:opacity-100" />
-                        <span className="group-hover:text-brand group-hover:underline">
+                        <span className="min-w-0 flex-1 truncate group-hover:text-brand group-hover:underline">
                           <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student))}>
                             {student.name}
                           </EntityHover>
@@ -1242,9 +1242,9 @@ export function AttendancePage({
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-muted">
+                    <td className="max-w-0 overflow-hidden px-4 py-3 text-muted">
                       {student.teacher && go ? (
-                        <span onClick={(e) => e.stopPropagation()}>
+                        <span className="block truncate" title={student.teacher} onClick={(e) => e.stopPropagation()}>
                           <EntityHover kind="teacher" name={student.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                             {student.teacher}
                           </EntityHover>
@@ -1308,15 +1308,15 @@ export function AttendancePage({
               <tbody className="divide-y divide-line">
                 {teacherSummaries.map(({ teacher, summary }) => (
                   <tr key={teacher.id} className="hover:bg-pale/50">
-                    <td className="px-4 py-3 font-semibold text-ink">
+                    <td className="max-w-0 overflow-hidden px-4 py-3 font-semibold text-ink">
                       {go ? (
-                        <span className="font-semibold text-ink">
+                        <span className="block min-w-0 truncate font-semibold text-ink" title={teacher.name}>
                           <EntityHover kind="teacher" name={teacher.name} teacherId={teacher.id} data={data} onOpen={onOpenQuickView || (() => go('Teachers', { selected: teacher }))}>
                             {teacher.name}
                           </EntityHover>
                         </span>
                       ) : (
-                        teacher.name
+                        <span className="block truncate" title={teacher.name}>{teacher.name}</span>
                       )}
                     </td>
                     <td className="px-4 py-3">

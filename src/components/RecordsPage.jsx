@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   CalendarDays,
@@ -51,6 +52,77 @@ import {
 } from './ui.jsx';
 
 const PAGE_SIZE = 25;
+
+/**
+ * Teacher-count/subjects hover card. Rendered through a portal (fixed
+ * positioning) so the fixed-layout table cells (`overflow-hidden`) never
+ * clip it: opens on hover/focus after a short delay, above the row when
+ * there is no room below, and closes on scroll so it never detaches.
+ */
+function TeacherCellTip({ title, tip, children, label }) {
+  const anchorRef = useRef(null);
+  const timerRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0, flip: false });
+
+  const place = () => {
+    const el = anchorRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const cardW = Math.min(260, window.innerWidth - 24);
+    let left = rect.left;
+    if (left + cardW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - cardW - 12);
+    const flip = rect.bottom + 260 > window.innerHeight;
+    setPos({ top: flip ? rect.top : rect.bottom, left, flip });
+  };
+  const show = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => { place(); setOpen(true); }, 350);
+  };
+  const hide = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setOpen(false);
+  };
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <span
+        ref={anchorRef}
+        className="inline-flex max-w-full cursor-default items-center"
+        tabIndex={0}
+        aria-label={label}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+      >
+        {children}
+      </span>
+      {open && typeof document !== 'undefined' && createPortal(
+        <span
+          className="fixed z-[90] block w-[260px] max-w-[calc(100vw-24px)] rounded-xl border border-line bg-white p-3 shadow-2xl"
+          style={pos.flip ? { left: pos.left, bottom: `calc(100dvh - ${pos.top}px + 8px)` } : { left: pos.left, top: `${pos.top + 8}px` }}
+          role="tooltip"
+        >
+          <b className="block text-xs font-bold text-ink">{title}</b>
+          {tip}
+        </span>,
+        document.body
+      )}
+    </>
+  );
+}
 
 function loadRecordsViewState(table) {
   try {
@@ -653,30 +725,36 @@ export function RecordsPage({
       const tSlots = Array.isArray(row._teacherSlots) ? row._teacherSlots : [];
       const slotsByDay = WEEKDAYS.map((day) => ({ day, slots: tSlots.filter((sl) => sl.weekday === day) })).filter((g) => g.slots.length);
       return [
-        <span key="sc" className="group relative inline-flex cursor-default font-semibold text-ink" tabIndex={0} aria-label={tStudents.length ? `Assigned students: ${tStudents.map((s) => s.name).join(', ')}` : 'No assigned students yet'}>
-          {typeof row._studentsCount === 'number' ? row._studentsCount : 0}
-          <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
-            <b className="block text-xs font-bold text-ink">Assigned students ({tStudents.length})</b>
-            {tStudents.length === 0 ? (
-              <span className="mt-1 block text-[11px] leading-relaxed text-muted">No students assigned yet. They appear here when enrolled with this teacher or in their weekly classes.</span>
-            ) : (
-              <span className="mt-1.5 block max-h-48 space-y-1 overflow-y-auto overscroll-contain">
-                {tStudents.map((st) => (
-                  <span key={st.id || st.name} className="flex items-center gap-1.5 text-[11px] text-ink/85">
-                    <span className="min-w-0 flex-1 truncate font-medium" title={st.name}>{st.name}</span>
-                    {st.course ? <span className="shrink-0 truncate text-muted" title={st.course}>{st.course}</span> : null}
-                  </span>
-                ))}
-              </span>
-            )}
-            <span className="mt-2 block border-t border-line pt-1.5 text-[10px] font-semibold text-brand">Open teacher for full details</span>
-          </span>
-        </span>,
-        <span key="cc" className="group relative inline-flex cursor-default font-semibold text-ink" tabIndex={0} aria-label={tSlots.length ? `Weekly classes: ${tSlots.map((sl) => `${sl.studentDisplayName || sl.studentName} ${sl.weekday || ''} ${sl.time || ''}`.trim()).join(', ')}` : 'No weekly classes yet'}>
-          {typeof row._classesCount === 'number' ? row._classesCount : 0}
-          <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
-            <b className="block text-xs font-bold text-ink">Weekly classes ({tSlots.length})</b>
-            {tSlots.length === 0 ? (
+        <TeacherCellTip
+          key="sc"
+          title={`Assigned students (${tStudents.length})`}
+          label={tStudents.length ? `Assigned students: ${tStudents.map((s) => s.name).join(', ')}` : 'No assigned students yet'}
+          tip={
+            <>
+              {tStudents.length === 0 ? (
+                <span className="mt-1 block text-[11px] leading-relaxed text-muted">No students assigned yet. They appear here when enrolled with this teacher or in their weekly classes.</span>
+              ) : (
+                <span className="mt-1.5 block max-h-48 space-y-1 overflow-y-auto overscroll-contain">
+                  {tStudents.map((st) => (
+                    <span key={st.id || st.name} className="flex items-center gap-1.5 text-[11px] text-ink/85">
+                      <span className="min-w-0 flex-1 truncate font-medium" title={st.name}>{st.name}</span>
+                      {st.course ? <span className="shrink-0 truncate text-muted" title={st.course}>{st.course}</span> : null}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <span className="mt-2 block border-t border-line pt-1.5 text-[10px] font-semibold text-brand">Open teacher for full details</span>
+            </>
+          }
+        >
+          <b className="font-semibold text-ink">{typeof row._studentsCount === 'number' ? row._studentsCount : 0}</b>
+        </TeacherCellTip>,
+        <TeacherCellTip
+          key="cc"
+          title={`Weekly classes (${tSlots.length})`}
+          label={tSlots.length ? `Weekly classes: ${tSlots.map((sl) => `${sl.studentDisplayName || sl.studentName} ${sl.weekday || ''} ${sl.time || ''}`.trim()).join(', ')}` : 'No weekly classes yet'}
+          tip={
+            tSlots.length === 0 ? (
               <span className="mt-1 block text-[11px] leading-relaxed text-muted">No weekly classes yet. Classes appear here from the weekly schedule.</span>
             ) : (
               <span className="mt-1.5 block max-h-56 space-y-2 overflow-y-auto overscroll-contain">
@@ -694,23 +772,32 @@ export function RecordsPage({
                   </span>
                 ))}
               </span>
-            )}
-          </span>
-        </span>,
-        <span key="subj" className="group relative block min-w-0" tabIndex={0} aria-label={row.subjects ? `Teaches: ${row.subjects}` : 'No subjects saved yet'}>
-          <span className="block truncate" title={row.subjects || ''}>{row.subjects || '—'}</span>
-          {row.subjects ? (
-            <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
-              <b className="block text-xs font-bold text-ink">Can teach</b>
-              <span className="mt-1.5 flex flex-wrap gap-1">
-                {String(row.subjects).split(',').map((s) => s.trim()).filter(Boolean).map((subj) => (
-                  <span key={subj} className="rounded-md bg-mint px-1.5 py-0.5 text-[11px] font-semibold text-brand">{subj}</span>
-                ))}
-              </span>
-              {row.languages ? <span className="mt-2 block text-[11px] text-muted">Languages: {row.languages}</span> : null}
-            </span>
-          ) : null}
-        </span>,
+            )
+          }
+        >
+          <b className="font-semibold text-ink">{typeof row._classesCount === 'number' ? row._classesCount : 0}</b>
+        </TeacherCellTip>,
+        row.subjects ? (
+          <TeacherCellTip
+            key="subj"
+            title="Can teach"
+            label={`Teaches: ${row.subjects}`}
+            tip={
+              <>
+                <span className="mt-1.5 flex flex-wrap gap-1">
+                  {String(row.subjects).split(',').map((s) => s.trim()).filter(Boolean).map((subj) => (
+                    <span key={subj} className="rounded-md bg-mint px-1.5 py-0.5 text-[11px] font-semibold text-brand">{subj}</span>
+                  ))}
+                </span>
+                {row.languages ? <span className="mt-2 block text-[11px] text-muted">Languages: {row.languages}</span> : null}
+              </>
+            }
+          >
+            <span className="block max-w-full truncate" title={row.subjects}>{row.subjects}</span>
+          </TeacherCellTip>
+        ) : (
+          <span key="subj" className="block truncate text-muted">—</span>
+        ),
         row.zoom ? <CopyChip key="zoom" value={row.zoom} /> : '—',
         <Badge key="st" status={row.status}>
           {row.status || 'Active'}
@@ -880,7 +967,7 @@ export function RecordsPage({
       <div className="grid grid-cols-1 items-start gap-4">
         <Card className="min-w-0 overflow-hidden">
           {/* Filter + Search Bar */}
-          <div className="flex flex-col gap-3 border-b border-line px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-1">
               {filters.map((f) => (
                 <button
@@ -903,7 +990,47 @@ export function RecordsPage({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            {table === 'demos' && (
+              <span className="hidden h-5 w-px bg-line xl:block" aria-hidden="true" />
+            )}
+
+            <div className="ml-auto flex max-sm:ml-0 max-sm:w-full flex-wrap items-center gap-2">
+              {table === 'demos' && (
+                <>
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDemoDateFilter('')}
+                    aria-pressed={!activeDemoDateFilter}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      !activeDemoDateFilter
+                        ? 'bg-brand text-white shadow-xs'
+                        : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                    }`}
+                  >
+                    All dates ({demoDateCounts?.All ?? 0})
+                  </button>
+                  {DEMO_DATE_FILTERS.map((f) => {
+                    const active = activeDemoDateFilter === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        type="button"
+                        onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
+                        aria-pressed={active}
+                        className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-brand text-white shadow-xs'
+                            : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                        }`}
+                      >
+                        {f.label} ({demoDateCounts?.[f.value] ?? 0})
+                      </button>
+                    );
+                  })}
+                  <span className="hidden h-5 w-px bg-line 2xl:block" aria-hidden="true" />
+                </>
+              )}
               {table !== 'zoom' && secondaryOptions.length > 0 && (
                 <select
                   value={secondaryFilter}
@@ -928,7 +1055,7 @@ export function RecordsPage({
                 <select
                   value={courseFilter}
                   onChange={(e) => setCourseFilter(e.target.value)}
-                  className="h-8 max-w-[160px] rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2"
+                  className={`h-8 rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2 ${table === 'demos' ? 'max-w-[130px]' : 'max-w-[160px]'}`}
                 >
                   {courseOptions.map((opt) => (
                     <option key={opt} value={opt}>
@@ -958,53 +1085,16 @@ export function RecordsPage({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={`Search ${cfg.title.toLowerCase()}…`}
-                  className="w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted sm:w-44"
+                  className={`w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted ${table === 'demos' ? 'sm:w-32' : 'sm:w-44'}`}
                 />
               </div>
+              {table === 'demos' && (
+                <span className="hidden whitespace-nowrap text-[11px] text-muted min-[1800px]:inline">
+                  The copied link opens with this view — no sign-in needed.
+                </span>
+              )}
             </div>
           </div>
-
-          {table === 'demos' && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 border-b border-line bg-pale/60 px-4 py-2.5"
-              aria-label="Filter demos by date"
-            >
-              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
-              <button
-                type="button"
-                onClick={() => setActiveDemoDateFilter('')}
-                aria-pressed={!activeDemoDateFilter}
-                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                  !activeDemoDateFilter
-                    ? 'bg-brand text-white shadow-xs'
-                    : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-                }`}
-              >
-                All dates ({demoDateCounts?.All ?? 0})
-              </button>
-              {DEMO_DATE_FILTERS.map((f) => {
-                const active = activeDemoDateFilter === f.value;
-                return (
-                  <button
-                    key={f.value}
-                    type="button"
-                    onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
-                    aria-pressed={active}
-                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
-                      active
-                        ? 'bg-brand text-white shadow-xs'
-                        : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-                    }`}
-                  >
-                    {f.label} ({demoDateCounts?.[f.value] ?? 0})
-                  </button>
-                );
-              })}
-              <span className="ml-auto hidden text-[11px] text-muted sm:inline">
-                The copied link opens with this view — no sign-in needed.
-              </span>
-            </div>
-          )}
 
           {/* Bulk Action Bar */}
           {selectedIds.length > 0 && (
