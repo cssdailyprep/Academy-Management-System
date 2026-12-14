@@ -605,6 +605,21 @@ function App() {
   useEffect(() => {
     if (authState.user) setPreviewMode(false);
   }, [authState.user]);
+
+  // Single way to leave Preview (view-only) mode: turn Preview off AND drop
+  // any demo-view hash params so a signed-out demo link can't bounce the
+  // user straight back into the view-only demos page instead of sign-in.
+  const enterLogin = () => {
+    setPreviewMode(false);
+    try {
+      const link = readDemoLinkFromLocation(window.location);
+      if (link.isDemoLink) {
+        history.replaceState(null, '', `${window.location.pathname}#demos`);
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  };
   const [zoomStatus, setZoomStatus] = useState({ configured: false, loading: true, account: null });
   const [staffDirectoryState, setStaffDirectoryState] = useState({ loading: false, error: '' });
   const lastSavedAtRef = useRef(0);
@@ -3340,7 +3355,7 @@ function App() {
           loading={demoViewState.loading}
           error={demoViewState.error}
           onRetry={() => { void loadDemoView(); }}
-          onSignIn={() => setPreviewMode(false)}
+          onSignIn={enterLogin}
         />
         <Toast
           message={toastState.message}
@@ -3527,7 +3542,7 @@ function App() {
               <button
                 type="button"
                 title="Sign in"
-                onClick={() => setPreviewMode(false)}
+                onClick={enterLogin}
                 className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-pale hover:text-brand"
               >
                 <LogIn size={15} />
@@ -3774,14 +3789,14 @@ function App() {
 
         {/* Active Page Body */}
         <div className="mx-auto max-w-[1440px] px-4 pb-32 pt-5 sm:px-7 sm:pt-7 lg:pb-24">
-          {previewMode && (
+          {previewMode && !authState.user && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">
               <span>
                 Preview mode: you can view and copy information. Sign in to add, edit, or delete.
               </span>
               <button
                 type="button"
-                onClick={() => setPreviewMode(false)}
+                onClick={enterLogin}
                 className="rounded-lg border border-gold/30 bg-white px-3 py-1 text-[11px] font-semibold text-[#755d34]"
               >
                 Sign in to sync
@@ -4037,7 +4052,7 @@ function App() {
                 setToast('Backup restored');
               }}
               onSignOut={() => backend?.auth.signOut()}
-              onEnterLogin={() => setPreviewMode(false)}
+              onEnterLogin={enterLogin}
             />
           )}
           </ErrorBoundary>

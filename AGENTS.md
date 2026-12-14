@@ -101,7 +101,7 @@ _(No custom system requirements added yet. Add entries here whenever the user de
 
 - Never commit secrets, API keys, service-role tokens, or `.env.local` values into source code or version control.
 - Respect authentication boundaries and Supabase Row-Level Security (RLS) policies; never bypass access or permission checks in client code.
-- **Strict Sign-In Requirement for Changes**: Nobody signed in means nobody is authenticated. An unauthenticated visitor (including Preview mode) can never add, update, or delete tasks - or any other record - and the AI must never do it on their behalf. The SYB Agent stays read-only (answers, summaries, explanations, drafts) until an authorized account signs in.
+- **Strict Sign-In Requirement for Changes**: Nobody signed in means nobody is authenticated. An unauthenticated visitor (including Preview mode) can never add, update, or delete tasks - or any other record - and the AI must never do it on their behalf. The SYB Agent stays read-only (answers, summaries, explanations, drafts) until an authorized account signs in. Preview mode is signed-out only: signing in always clears it (`authState.user` effect + banner guarded by `!authState.user`), and leaving Preview goes through `enterLogin()` which also drops demo-view hash params so a signed-out demo link can't bounce back into view-only.
 - **Signed-Out AI Limit**: The SYB Agent allows at most **10 requests per minute** for a visitor who is not signed in, with a clear wait message when the limit is reached; signed-in team members are not rate-limited. When a signed-out or view-only user asks for a change, the agent must say they lack access instead of silently dropping the request.
 
 _(Add user-defined role, access control, and permission requirements here.)_
@@ -152,6 +152,7 @@ _(Add user-defined role, access control, and permission requirements here.)_
 ## 8. Change Log
 
 - Older entries are archived in [docs/change-log.md](docs/change-log.md).
+- **2026-12-14**: Fixed signed-in users being told to sign in: demo view-only links turned Preview on without an auth check and never cleared it on sign-in. Sign-in now auto-clears Preview, the Preview banner only shows signed-out, and all Sign-in buttons use `enterLogin()` (also strips demo hash params).
 - **2026-12-14**: Demos/Students/Teachers names now have hover quick-preview (age, course, teacher, timing, payment, subjects) and click-to-open detail modal everywhere (`EntityHover` + `onOpenQuickView`); `RecordDetail` now opens as a modal on all pages. Demos list hides the ID under the student name (age shows instead), has a sortable Course column, and Teacher 2 moved out of the list into the demo detail modal/hover preview only. SYB Agent snapshot/prompt synced for age/backup fields.
 - **2026-12-14**: SYB Agent panel gained a Minimize ("−") button beside Close ("×"): minimizing shrinks it to a bottom status bar (chat stays mounted, running replies/goals keep working, draft/scroll/size preserved) with Restore and Close; `⌘J`/`Ctrl+J` toggles open → minimized → restored; synced all AI rules.
 - **2026-12-14**: Teachers page no longer shows Staff ID (shows students/weekly-class counts instead); teacher detail now lists synced assigned students (clickable), weekly classes by day, and upcoming demos via `getTeacherStudentsAndClasses`; SYB Agent snapshot/prompt synced.
