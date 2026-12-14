@@ -15,7 +15,6 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
-  ChevronUp,
   ClipboardList,
   CreditCard,
   GraduationCap,
@@ -4419,44 +4418,8 @@ function App() {
         </button>
       )}
 
-      {/* Minimized SYB Agent bar (panel shrinks to a bottom bar; chat stays mounted) */}
-      {chatOpen && chatMinimized && !isSignedOutDemoView && (
-        <div className="fixed inset-x-3 bottom-[4.5rem] z-30 flex h-11 items-center gap-2 rounded-2xl border border-brand/20 bg-white px-4 text-xs font-bold text-brand shadow-lg sm:inset-auto sm:bottom-[4.5rem] sm:right-4 sm:w-[min(440px,calc(100vw-32px))] lg:bottom-32 lg:right-5">
-          <span className="relative grid size-6 shrink-0 place-items-center rounded-lg bg-brand text-white">
-            <Sparkles size={13} />
-            {aiBusy && <span className="absolute -right-1 -top-1 size-2.5 rounded-full bg-gold ring-2 ring-white animate-pulse" />}
-          </span>
-          <span className="min-w-0 flex-1 truncate">
-            {activeGoal
-              ? activeGoal.isOffline || activeGoal.phase === 'waiting_network'
-                ? 'Goal waiting for net…'
-                : 'Goal running…'
-              : aiBusy
-                ? 'SYB Agent working…'
-                : 'SYB Agent'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setChatMinimized(false)}
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-brand"
-            aria-label="Restore SYB Agent"
-            title="Restore"
-          >
-            <ChevronUp size={17} />
-          </button>
-          <button
-            type="button"
-            onClick={() => { setChatOpen(false); setChatMinimized(false); }}
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
-            aria-label="Close SYB Agent"
-            title="Close"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
-
-      {/* AI Chat Workspace */}
+      {/* AI Chat Workspace — when minimized the panel itself shrinks to its
+          header bar (ChatPanel `minimized`); no separate bar is rendered here. */}
       {chatOpen && !isSignedOutDemoView && (
         <ChatPanel
           chat={chat}
