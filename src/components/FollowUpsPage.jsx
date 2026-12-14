@@ -559,7 +559,9 @@ export function FollowUpsPage({
   onOpenQuickView,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canAdmissions = can ? can('admissions') : canEdit;
+  const canFinance = can ? can('finance') : canEdit;
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
   const [confirmItem, setConfirmItem] = useState(null);
@@ -616,7 +618,7 @@ export function FollowUpsPage({
             <Button variant="secondary" onClick={() => askPrompt?.('Review all follow-ups awaiting payment and suggest who to message today.')}>
               <Sparkles size={15} /> Ask Assistant
             </Button>
-            {canEdit && (
+            {canAdmissions && (
               <Button variant="primary" onClick={() => setAddOpen(true)}>
                 <Plus size={15} /> Add Follow-up
               </Button>
@@ -840,7 +842,7 @@ export function FollowUpsPage({
 
                   {/* Action Buttons */}
                   <div className="flex flex-wrap items-center gap-2 lg:max-w-[340px] lg:justify-end">
-                    {canEdit && (
+                    {canFinance && (
                       <Button
                         variant="primary"
                         size="sm"
@@ -866,7 +868,7 @@ export function FollowUpsPage({
                         <ExternalLink size={13} /> WhatsApp
                       </a>
                     )}
-                    {canEdit && item.category !== 'awaiting-payment' && (
+                    {canAdmissions && item.category !== 'awaiting-payment' && (
                       <Button
                         variant="soft"
                         size="sm"
@@ -875,7 +877,7 @@ export function FollowUpsPage({
                         <PhoneCall size={14} /> Move to Follow-ups
                       </Button>
                     )}
-                    {canEdit && (
+                    {canAdmissions && (
                       <>
                         <Button
                           variant="secondary"

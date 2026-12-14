@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -43,6 +43,7 @@ import {
 } from '../lib/syncEngine.js';
 import { getAllCourseTitles } from '../lib/courses.js';
 import { Button, ModalShell, TimeTag } from './ui.jsx';
+import { usePermissions } from '../lib/permissions.js';
 
 function aliasMatch(t, k, source) {
   const aliases = {
@@ -89,6 +90,19 @@ function pktClockSafe(t) {
 }
 
 export function QuickAddModal({ setModal, onClose }) {
+  const { can } = usePermissions();
+  const canFor = (key) => (can ? can(key) : true);
+  // Only offer quick-add actions this role may actually perform.
+  const quickItems = [
+    ['tasks', 'Add a task', 'Track a follow-up, fee reminder, or schedule change', CheckSquare, 'messaging'],
+    ['events', 'Schedule an event', 'Add a meeting, fee reminder, or academy event', CalendarRange, 'messaging'],
+    ['leads', 'Add a lead', 'Save a new prospective student inquiry', Users, 'admissions'],
+    ['demos', 'Book a demo', 'Schedule a trial class and assign teachers', Video, 'admissions'],
+    ['followup', 'Add a follow-up', 'Track a committed or post-demo student awaiting payment', PhoneCall, 'admissions'],
+    ['students', 'Enroll a student', 'Add an enrolled student and set their weekly classes', GraduationCap, 'students'],
+    ['sessions', 'Add a class', 'Add a dated class to today\'s attendance', CalendarDays, 'attendance'],
+    ['coverup', 'Schedule a coverup class', 'Book a makeup class for a missed regular class in a free 1-hour window', CalendarDays, 'attendance'],
+  ].filter(([, , , , key]) => canFor(key));
   return (
     <ModalShell
       eyebrow="QUICK ACTION"
@@ -98,16 +112,8 @@ export function QuickAddModal({ setModal, onClose }) {
       onClose={onClose}
     >
       <div className="divide-y divide-line">
-        {[
-          ['tasks', 'Add a task', 'Track a follow-up, fee reminder, or schedule change', CheckSquare],
-          ['events', 'Schedule an event', 'Add a meeting, fee reminder, or academy event', CalendarRange],
-          ['leads', 'Add a lead', 'Save a new prospective student inquiry', Users],
-          ['demos', 'Book a demo', 'Schedule a trial class and assign teachers', Video],
-          ['followup', 'Add a follow-up', 'Track a committed or post-demo student awaiting payment', PhoneCall],
-          ['students', 'Enroll a student', 'Add an enrolled student and set their weekly classes', GraduationCap],
-          ['sessions', 'Add a class', 'Add a dated class to today\'s attendance', CalendarDays],
-          ['coverup', 'Schedule a coverup class', 'Book a makeup class for a missed regular class in a free 1-hour window', CalendarDays],
-        ].map(([t, title, sub, Icon]) => (
+        {quickItems.length ? (
+          quickItems.map(([t, title, sub, Icon]) => (
           <button
             key={t}
             type="button"
@@ -137,7 +143,12 @@ export function QuickAddModal({ setModal, onClose }) {
             </div>
             <ChevronRight size={16} className="text-muted" />
           </button>
-        ))}
+          ))
+        ) : (
+          <p className="py-6 text-center text-xs text-muted">
+            Your account has no add access. Ask an Admin to update your permissions.
+          </p>
+        )}
       </div>
     </ModalShell>
   );
@@ -485,22 +496,56 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
     });
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (isBlocked) return;
-    // Preserve existing per-day slot times: if the admin never touched the
-    // per-day editor, save the seeded dayTimes (from existing slots) instead
-    // of dropping them — syncEngine writes them back into the weekly slots.
-    if (
-      table === 'students' &&
-      studentDayTimes &&
-      Object.values(studentDayTimes).some(Boolean) &&
-      (!values.dayTimes || !Object.values(values.dayTimes).some(Boolean))
-    ) {
-      onSave(table, { ...values, dayTimes: studentDayTimes });
+  const [saving, setSaving] = useState(false);
+  const initialValuesRef = useRef(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  useEffect(() => {
+    initialValuesRef.current = JSON.stringify(values);
+    // seed once on mount / when record changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal.record?.id, table]);
+
+  const isDirty = useMemo(() => {
+    if (!initialValuesRef.current) return false;
+    try {
+      return JSON.stringify(values) !== initialValuesRef.current;
+    } catch {
+      return false;
+    }
+  }, [values]);
+
+  const requestClose = () => {
+    if (saving) return;
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
       return;
     }
-    onSave(table, values);
+    setConfirmDiscard(false);
+    onClose();
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isBlocked || saving) return;
+    setSaving(true);
+    try {
+      // Preserve existing per-day slot times: if the admin never touched the
+      // per-day editor, save the seeded dayTimes (from existing slots) instead
+      // of dropping them — syncEngine writes them back into the weekly slots.
+      if (
+        table === 'students' &&
+        studentDayTimes &&
+        Object.values(studentDayTimes).some(Boolean) &&
+        (!values.dayTimes || !Object.values(values.dayTimes).some(Boolean))
+      ) {
+        await onSave(table, { ...values, dayTimes: studentDayTimes });
+        return;
+      }
+      await onSave(table, values);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -508,18 +553,38 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
       eyebrow={values._existing ? 'EDIT DETAILS' : 'ADD NEW'}
       title={`${values._existing ? 'Edit' : 'Add'} ${cfg.singular}`}
       sub="Changes save automatically across schedules, teachers, and Zoom accounts."
-      onClose={onClose}
+      onClose={requestClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={requestClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" form="record-modal-form" variant="primary" disabled={isBlocked}>
-            <Check size={15} /> Save {cfg.singular}
+          <Button type="submit" form="record-modal-form" variant="primary" disabled={isBlocked || saving}>
+            {saving ? (
+              <>
+                <LoaderCircle size={15} className="animate-spin" /> Saving…
+              </>
+            ) : (
+              <>
+                <Check size={15} /> Save {cfg.singular}
+              </>
+            )}
           </Button>
         </>
       }
     >
+      {confirmDiscard && (
+        <div className="mb-3.5 flex flex-wrap items-center gap-2 rounded-lg border border-gold/40 bg-[#fdf4e4] px-3 py-2.5 text-xs text-ink">
+          <AlertTriangle size={14} className="shrink-0 text-gold" />
+          <span className="min-w-0 flex-1 font-medium">Discard unsaved changes?</span>
+          <Button size="sm" variant="danger" onClick={() => { setConfirmDiscard(false); onClose(); }}>
+            Discard
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => setConfirmDiscard(false)}>
+            Keep editing
+          </Button>
+        </div>
+      )}
       <form id="record-modal-form" onSubmit={handleSubmit} className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         {cfg.fields
           .filter(([key]) => !(table === 'sessions' && key === 'makeupForDate' && values.type !== 'Coverup'))
@@ -687,6 +752,26 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
                   className={inputCls}
                 />
               )}
+
+              {(() => {
+                const hint =
+                  ['phone', 'whatsapp', 'parentPhone', 'contact'].includes(key)
+                    ? 'WhatsApp number likhein — e.g. +92 300 1234567'
+                    : key === 'email' || key === 'personalEmail'
+                      ? table === 'students'
+                        ? 'Enrolled student ke liye lazmi hai'
+                        : 'Optional — demo/follow-up par khali reh sakta hai'
+                      : key === 'fee' || key === 'paymentAmount'
+                        ? 'PKR per month — plan select karne par auto bhar jata hai'
+                        : type === 'time'
+                          ? 'Pakistan time (PKT) — e.g. 18:00'
+                          : key === 'date'
+                            ? 'Class/demo ki date (PKT)'
+                            : '';
+                return hint ? (
+                  <span className="mt-1 block text-[11px] font-normal text-muted">{hint}</span>
+                ) : null;
+              })()}
 
               {key === 'plan' && ['students', 'demos', 'intake'].includes(table) && (
                 <div className="mt-1.5 flex flex-wrap gap-1">

@@ -62,7 +62,8 @@ export function SchedulePage({
   fileRef,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canSchedule = can ? can('attendance') : canEdit;
   const today = todayISO();
   const [tab, setTab] = useState(initialTab);
 
@@ -195,7 +196,7 @@ export function SchedulePage({
                 </Button>
               </>
             )}
-            {canEdit && (
+            {canSchedule && (
               <Button
                 variant="primary"
                 onClick={() =>
@@ -353,7 +354,7 @@ export function SchedulePage({
                 title={`Nothing scheduled for ${prettyDate(date)}`}
                 sub="Add a class booking, book a demo, or change the teacher filter."
                 action={
-                  canEdit ? (
+                  canSchedule ? (
                     <Button variant="secondary" onClick={() => setModal({ type: 'quick-add' })}>
                       <Plus size={14} /> Add Class / Demo
                     </Button>
@@ -607,7 +608,7 @@ export function SchedulePage({
                 title="No weekly classes match"
                 sub="Add a weekly class or clear your search filter."
                 action={
-                  canEdit ? (
+                  canSchedule ? (
                     <Button variant="primary" onClick={() => setModal({ type: 'record', table: 'slots' })}>
                       <Plus size={14} /> Add Weekly Class
                     </Button>
@@ -644,7 +645,7 @@ export function SchedulePage({
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        {canEdit && (
+                        {canSchedule && (
                           <>
                             <Button
                               size="sm"
@@ -720,7 +721,7 @@ export function SchedulePage({
                                   <Check size={13} /> Activate
                                 </Button>
                               )}
-                              {canEdit && (
+                              {canSchedule && (
                                 <>
                                   <Button
                                     size="sm"

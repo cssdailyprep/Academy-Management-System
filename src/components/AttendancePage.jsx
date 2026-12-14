@@ -95,12 +95,31 @@ export function AttendancePage({
   setModal,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canAttendance = can ? can('attendance') : canEdit;
   const today = todayISO();
-  const [date, setDate] = useState(initialDate || today);
-  const [view, setView] = useState(initialView || 'Day');
-  const [search, setSearch] = useState('');
-  const [teacherFilter, setTeacherFilter] = useState('All');
+  const loadAttendanceView = () => {
+    try {
+      const raw = localStorage.getItem('syb_attendance_view');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const savedAttView = loadAttendanceView();
+  const [date, setDate] = useState(initialDate || savedAttView.date || today);
+  const [view, setView] = useState(initialView || savedAttView.view || 'Day');
+  const [search, setSearch] = useState(savedAttView.search || '');
+  const [teacherFilter, setTeacherFilter] = useState(savedAttView.teacherFilter || 'All');
+  const [confirmMarkAll, setConfirmMarkAll] = useState(false);
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('syb_attendance_view', JSON.stringify({ date, view, search, teacherFilter }));
+    } catch {
+      // localStorage may be unavailable
+    }
+  }, [date, view, search, teacherFilter]);
   const [sortsByView, setSortsByView] = useState({
     Day: { key: 'time', dir: 'asc' },
     Overdue: { key: 'date', dir: 'desc' },
@@ -287,7 +306,7 @@ export function AttendancePage({
   );
 
   const MarkButtons = ({ row, field }) => {
-    if (!canEdit) {
+    if (!canAttendance) {
       return (
         <span className="inline-flex h-8 items-center rounded-lg border border-line bg-pale px-2.5 text-xs font-semibold text-muted">
           {row[field] || 'Pending'}
@@ -309,6 +328,8 @@ export function AttendancePage({
             key={v}
             type="button"
             title={v}
+            aria-label={`Mark ${field === 'studentMark' ? 'student' : 'teacher'} ${v}`}
+            aria-pressed={active}
             onClick={() => onMark(row, field, v)}
             className={`h-8 w-8 rounded-lg border text-xs font-bold transition ${
               active
@@ -338,7 +359,7 @@ export function AttendancePage({
             >
               <Sparkles size={14} /> Attendance Summary
             </Button>
-            {canEdit && (
+            {canAttendance && (
               <Button
                 variant="primary"
                 onClick={() =>
@@ -451,19 +472,36 @@ export function AttendancePage({
               />
             )}
 
-            {view === 'Day' && templatesCount > 0 && canEdit && (
+            {view === 'Day' && templatesCount > 0 && canAttendance && (
               <Button size="sm" variant="secondary" onClick={() => onCreateDay(date)}>
                 <Plus size={14} /> Load Scheduled Classes ({templatesCount})
               </Button>
             )}
-            {view === 'Day' && dayRows.length > 0 && canEdit && (
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => onMarkAllPresent(date, teacherFilter === 'All' ? '' : teacherFilter)}
-              >
-                <CheckCheck size={14} /> Mark all present
-              </Button>
+            {view === 'Day' && dayRows.length > 0 && canAttendance && (
+              confirmMarkAll ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-danger">
+                    {dayRows.length} classes present mark karein?
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      onMarkAllPresent(date, teacherFilter === 'All' ? '' : teacherFilter);
+                      setConfirmMarkAll(false);
+                    }}
+                  >
+                    Haan, mark karein
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setConfirmMarkAll(false)}>
+                    Cancel
+                  </Button>
+                </span>
+              ) : (
+                <Button size="sm" variant="primary" onClick={() => setConfirmMarkAll(true)}>
+                  <CheckCheck size={14} /> Mark all present
+                </Button>
+              )
             )}
           </div>
         </div>
@@ -524,6 +562,41 @@ export function AttendancePage({
                 </div>
               ))}
             </div>
+            {stats.total > 0 && (
+              <div className="border-b border-line px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-ink">
+                    {stats.pending === 0
+                      ? 'All classes marked ✓'
+                      : `${stats.present + stats.absent + stats.excused} of ${stats.total} marked · ${stats.pending} pending`}
+                  </span>
+                  {stats.pending > 0 && canEdit && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        const next = dayRows.find((r) => !r.studentMark || !r.teacherMark);
+                        if (next) {
+                          document
+                            .getElementById(`attendance-row-${next.id}`)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                      }}
+                    >
+                      Next pending
+                    </Button>
+                  )}
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-pale">
+                  <div
+                    className="h-full rounded-full bg-brand transition-all duration-500"
+                    style={{
+                      width: `${stats.total ? Math.round(((stats.total - stats.pending) / stats.total) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {dayRows.length === 0 ? (
               <EmptyState
@@ -543,7 +616,7 @@ export function AttendancePage({
                 {/* Mobile Cards */}
                 <div className="divide-y divide-line md:hidden">
                   {dayRows.map((r) => (
-                    <div key={r.id} className="space-y-3 p-4">
+                    <div key={r.id} id={`attendance-row-${r.id}`} className="scroll-mt-24 space-y-3 p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -650,7 +723,7 @@ export function AttendancePage({
                     </thead>
                     <tbody className="divide-y divide-line">
                       {dayRows.map((r) => (
-                        <tr key={r.id} className="hover:bg-pale/50">
+                        <tr key={r.id} id={`attendance-row-${r.id}`} className="scroll-mt-24 hover:bg-pale/50">
                           <td className="px-4 py-3 tabular-nums">
                             <TimeTag t={r.time} />
                           </td>
@@ -884,7 +957,7 @@ export function AttendancePage({
                     </thead>
                     <tbody className="divide-y divide-line">
                       {overdue.map((r) => (
-                        <tr key={r.id} className="hover:bg-pale/50">
+                        <tr key={r.id} id={`attendance-row-${r.id}`} className="scroll-mt-24 hover:bg-pale/50">
                           <td className="px-4 py-3 font-semibold tabular-nums text-ink">
                             {prettyDate(r.date)}
                           </td>

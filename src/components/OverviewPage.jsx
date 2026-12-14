@@ -85,7 +85,9 @@ export function OverviewPage({
   onOpenQuickView,
   onToggleTaskStatus,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canAttendance = can ? can('attendance') : canEdit;
+  const canFinance = can ? can('finance') : canEdit;
   const today = todayISO();
   const nextWeek = shiftDate(today, 7);
   const greeting = getGreetingPKT();
@@ -225,7 +227,7 @@ export function OverviewPage({
           <Button variant="soft" onClick={() => askPrompt("Give me today's full academy briefing including urgent tasks and upcoming events")}>
             <Sparkles size={15} /> Daily Summary
           </Button>
-          {canEdit && (
+          {(can ? can('messaging') : canEdit) && (
             <>
               <Button
                 variant="secondary"
@@ -264,7 +266,7 @@ export function OverviewPage({
         <StatCard
           label="Enrolled students"
           value={enrolledStudents.length}
-          delta={`${paidStudentsCount} paid · ${activeTeachers} teachers`}
+          delta={canFinance ? `${paidStudentsCount} paid · ${activeTeachers} teachers` : `${activeTeachers} teachers`}
           icon={GraduationCap}
           tint="mint"
           onClick={() => go('Students')}
@@ -321,7 +323,7 @@ export function OverviewPage({
               sub={`${dateLabel} · Classes, demos & academy events (PKT)`}
               action={
                 <>
-                  {canEdit && onMarkAllPresent && unmarkedTodayCount > 0 && (
+                  {canAttendance && onMarkAllPresent && unmarkedTodayCount > 0 && (
                     <Button
                       size="sm"
                       variant="soft"
@@ -381,7 +383,7 @@ export function OverviewPage({
                     <Button variant="secondary" onClick={() => setAgendaFilter('All')}>
                       Show all
                     </Button>
-                  ) : canEdit ? (
+                  ) : canAttendance ? (
                     <Button variant="secondary" onClick={() => setModal({ type: 'quick-add' })}>
                       <Plus size={14} /> Add booking or event
                     </Button>
@@ -709,7 +711,7 @@ export function OverviewPage({
                   sub: 'View curriculum details & send on WhatsApp',
                   onClick: () => go('Courses'),
                 },
-              ].filter((item) => canEdit || item.title === 'Mark attendance' || item.title === 'Browse & share courses').map((item) => {
+              ].filter((item) => (canAttendance && item.title === 'Mark attendance') || (canEdit && item.title === 'Browse & share courses')).map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -751,13 +753,17 @@ export function OverviewPage({
               percent: pct(convertedLeads, totalLeads),
               barCls: 'bg-brand',
             },
-            {
-              label: 'First-Month Fees',
-              value: `${paidStudentsCount} / ${enrolledStudents.length}`,
-              sub: `${enrolledStudents.length - paidStudentsCount} awaiting payment`,
-              percent: pct(paidStudentsCount, enrolledStudents.length),
-              barCls: 'bg-gold',
-            },
+            ...(canFinance
+              ? [
+                  {
+                    label: 'First-Month Fees',
+                    value: `${paidStudentsCount} / ${enrolledStudents.length}`,
+                    sub: `${enrolledStudents.length - paidStudentsCount} awaiting payment`,
+                    percent: pct(paidStudentsCount, enrolledStudents.length),
+                    barCls: 'bg-gold',
+                  },
+                ]
+              : []),
             {
               label: 'Timetable Setup',
               value: `${activeSlotsCount} / ${totalSlotsRelevant}`,

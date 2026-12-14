@@ -43,6 +43,7 @@ import {
   Card,
   CopyChip,
   EmptyState,
+  ModalShell,
   PageHeader,
   SortControl,
   SortableTh,
@@ -50,6 +51,25 @@ import {
 } from './ui.jsx';
 
 const PAGE_SIZE = 25;
+
+function loadRecordsViewState(table) {
+  try {
+    const raw = localStorage.getItem(`syb_records_view_${table}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRecordsViewState(table, state) {
+  try {
+    localStorage.setItem(`syb_records_view_${table}`, JSON.stringify(state));
+  } catch {
+    // localStorage may be unavailable
+  }
+}
 
 async function copyTextToClipboard(text) {
   try {
@@ -300,11 +320,23 @@ export function RecordsPage({
   const canManageBackups = can ? can('manageBackups') : canEdit;
   const Icon = cfg.icon;
   const sortCfg = useMemo(() => getTableSortConfig(table), [table]);
-  const [secondaryFilter, setSecondaryFilter] = useState('All');
-  const [courseFilter, setCourseFilter] = useState('All');
-  const [sort, setSort] = useState(() => getTableSortConfig(table).defaultSort);
-  const [pageIndex, setPageIndex] = useState(1);
+  const savedView = useMemo(() => loadRecordsViewState(table), [table]);
+  const [secondaryFilter, setSecondaryFilter] = useState(savedView?.secondaryFilter || 'All');
+  const [courseFilter, setCourseFilter] = useState(savedView?.courseFilter || 'All');
+  const [sort, setSort] = useState(
+    () =>
+      savedView?.sort?.key && sortCfg.options.some((o) => o.key === savedView.sort.key)
+        ? { key: savedView.sort.key, dir: savedView.sort.dir === 'desc' ? 'desc' : 'asc' }
+        : getTableSortConfig(table).defaultSort
+  );
+  const [pageIndex, setPageIndex] = useState(
+    () => (Number.isInteger(savedView?.pageIndex) && savedView.pageIndex > 0 ? savedView.pageIndex : 1)
+  );
+  const [pageSize, setPageSize] = useState(() =>
+    [10, 25, 50, 100].includes(savedView?.pageSize) ? savedView.pageSize : PAGE_SIZE
+  );
   const [selectedIds, setSelectedIds] = useState([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [internalDemoDateFilter, setInternalDemoDateFilter] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const activeDemoDateFilter = onDemoDateFilterChange ? demoDateFilter : internalDemoDateFilter;
@@ -314,16 +346,16 @@ export function RecordsPage({
   };
 
   useEffect(() => {
-    setSecondaryFilter('All');
-    setCourseFilter('All');
-    setSort(getTableSortConfig(table).defaultSort);
-    setPageIndex(1);
     setSelectedIds([]);
   }, [table]);
 
   useEffect(() => {
+    saveRecordsViewState(table, { secondaryFilter, courseFilter, sort, pageIndex, pageSize });
+  }, [table, secondaryFilter, courseFilter, sort, pageIndex, pageSize]);
+
+  useEffect(() => {
     setPageIndex(1);
-  }, [query, filter, activeDemoDateFilter, secondaryFilter, courseFilter, sort.key, sort.dir]);
+  }, [query, filter, activeDemoDateFilter]);
 
   const filters = useMemo(
     () => [
@@ -435,12 +467,28 @@ export function RecordsPage({
     return sortItems(filtered, sort, sortCfg.options);
   }, [rows, data, query, filter, activeDemoDateFilter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
 
-  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const safePage = Math.min(pageIndex, totalPages);
   const pagedRows = useMemo(
-    () => visible.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [visible, safePage]
+    () => visible.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [visible, safePage, pageSize]
   );
+  const hasActiveFilters = Boolean(
+    query?.trim() ||
+      (filter && filter !== 'All') ||
+      secondaryFilter !== 'All' ||
+      courseFilter !== 'All' ||
+      activeDemoDateFilter
+  );
+  const clearAllFilters = () => {
+    setQuery('');
+    setFilter('All');
+    setSecondaryFilter('All');
+    setCourseFilter('All');
+    setActiveDemoDateFilter('');
+    setSort(getTableSortConfig(table).defaultSort);
+    setPageIndex(1);
+  };
 
   const selectedRow = selected ? rows.find((r) => r.id === selected.id) : null;
 
@@ -832,6 +880,18 @@ export function RecordsPage({
 
               <SortControl options={sortCfg.options} sort={sort} onChange={setSort} />
 
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="inline-flex h-8 items-center rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
+                  aria-label="Clear all filters"
+                  title="Clear all filters"
+                >
+                  Clear filters
+                </button>
+              )}
+
               <div className="flex h-8 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 sm:flex-none">
                 <Search size={14} className="text-muted" />
                 <input
@@ -973,12 +1033,9 @@ export function RecordsPage({
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      onBulkDelete(table, selectedIds);
-                      setSelectedIds([]);
-                    }}
+                    onClick={() => setConfirmBulkDelete(true)}
                   >
-                    <Trash2 size={13} /> Delete selected
+                    <Trash2 size={13} /> Delete selected ({selectedIds.length})
                   </Button>
                 )}
                 <button
@@ -1276,9 +1333,29 @@ export function RecordsPage({
 
           {/* Pagination Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-xs text-muted">
-            <span>
-              Showing <b className="text-ink">{pagedRows.length}</b> of{' '}
-              <b className="text-ink">{visible.length}</b> matching ({rows.length} total)
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Showing <b className="text-ink">{pagedRows.length}</b> of{' '}
+                <b className="text-ink">{visible.length}</b> matching ({rows.length} total)
+              </span>
+              <label className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted">Per page</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value) || PAGE_SIZE);
+                    setPageIndex(1);
+                  }}
+                  aria-label="Rows per page"
+                  className="h-7 rounded-md border border-line bg-white px-1.5 text-[11px] font-semibold text-ink outline-0 focus:border-brand-2 focus:ring-2 focus:ring-mint"
+                >
+                  {[10, 25, 50, 100].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -1305,6 +1382,37 @@ export function RecordsPage({
             </div>
           </div>
         </Card>
+
+        {confirmBulkDelete && (
+          <ModalShell
+            eyebrow="CONFIRM DELETE"
+            title={`Delete ${selectedIds.length} selected item${selectedIds.length === 1 ? '' : 's'}?`}
+            sub="Ye action foran apply ho jayega — Undo se wapas aa sakta hai."
+            onClose={() => setConfirmBulkDelete(false)}
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setConfirmBulkDelete(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    onBulkDelete(table, selectedIds);
+                    setSelectedIds([]);
+                    setConfirmBulkDelete(false);
+                  }}
+                >
+                  <Trash2 size={14} /> Delete {selectedIds.length} item{selectedIds.length === 1 ? '' : 's'}
+                </Button>
+              </>
+            }
+          >
+            <p className="text-xs leading-relaxed text-muted">
+              Selected {cfg.singular.toLowerCase()}s permanently remove ho jayenge aur tamam linked views (schedule,
+              attendance, tasks) se bhi hat jayenge. Ghalti ho to toast mein Undo dabayein.
+            </p>
+          </ModalShell>
+        )}
 
         {selectedRow && (
           <RecordDetail

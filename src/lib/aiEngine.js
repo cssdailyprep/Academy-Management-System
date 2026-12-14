@@ -18,7 +18,13 @@ import {
   normalizeDemoDateFilter,
 } from './demoFilters.js';
 import { getCourseMetricsMap, getMergedCourseCatalog } from './courses.js';
-import { ROLE_HELP, summarizePermissions } from './permissions.js';
+import {
+  ROLE_HELP,
+  aiActionPermissionKey,
+  blockedAiActions,
+  permissionLabel,
+  summarizePermissions,
+} from './permissions.js';
 import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom.js';
   import {
   addTaskChecklistItem,
@@ -569,6 +575,17 @@ export function buildSystemPrompt(data, context = {}) {
   const catalog = getMergedCourseCatalog(data);
   const mode = context.mode === 'goal' ? 'goal' : context.mode === 'deep' ? 'deep' : 'quick';
   const canWrite = context.canEdit !== false;
+  const memberPerms = context.memberPermissions && typeof context.memberPermissions === 'object'
+    ? context.memberPermissions
+    : null;
+  const allowedPermLabels = memberPerms
+    ? Object.keys(memberPerms).filter((k) => memberPerms[k]).map((k) => permissionLabel(k))
+    : [];
+  const accessNote = memberPerms
+    ? canWrite
+      ? `SIGNED-IN ROLE ACCESS: The signed-in user is a ${context.memberRole || 'team member'}. They may only perform actions covered by these permissions: ${allowedPermLabels.length ? allowedPermLabels.join(', ') : 'none (view-only)'}. NEVER emit an academy-action block for anything outside this list (including delete_record/delete_course unless Delete Records is listed, finance/payment actions unless Fees & Teacher Payouts is listed, and WhatsApp/Zoom actions unless their permission is listed). If asked for a change outside their access, politely say their role does not allow it and an Admin can help — do not prepare the change.`
+      : `SIGNED-IN ROLE ACCESS: The signed-in user is a ${context.memberRole || 'Viewer'} with view-only access. You MUST NEVER emit an academy-action block or claim a change was made. If asked to create, edit, delete or mark anything, briefly explain they have view-only access and an Admin with the right permission can make the change. You may still read, summarize, search and draft messages.`
+    : '';
   const replyStyleNote = context.replyStyle === 'concise'
     ? 'Keep explanations crisp and focused on key facts and tables.'
     : 'Provide clear, thorough explanations with structured headings and tables where helpful.';
@@ -610,7 +627,8 @@ RESPONSE STYLE (CRITICAL):
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
 - ZOOM MEETINGS, LINKS & AUTO ATTENDANCE: Use create_zoom_meeting to create a real Zoom meeting for a demo or class; when the admin also asks to inform people, set sendLinks:true (or use send_zoom_links for an existing meeting). Always name the student and teacher properly. Attendance is auto-marked ONLY when both the teacher and the student join a SYB Zoom meeting for at least 5 minutes (snapshot zoomMeetings shows attendanceApplied/attendanceNote). If a class happened directly on the teacher's own Zoom call outside the system, there are no participants to verify - tell the admin to mark that attendance manually in Attendance. Never claim a Zoom meeting or link was created/sent unless the action was really applied.
-- STAFF ACCESS & ROLES: Current staff accounts and roles are in snapshot staffAccess. Supported roles are Admin (${ROLE_HELP.Admin}), Manager (${ROLE_HELP.Manager}), Attendance (${ROLE_HELP.Attendance}), and Viewer (${ROLE_HELP.Viewer}). For Manager and Attendance, individual capabilities (Attendance & Timetable, Leads/Demos/Follow-ups, Students & Courses, Teachers & Zoom, Fees & Teacher Payouts, Tasks/Events/WhatsApp, Delete Records, Backups & Imports) can also be toggled per staff member. Creating staff login accounts (with password or email invite), changing roles/permissions, or removing access is performed securely by an Admin on the Staff Access page — never claim you created or updated a staff login account yourself.
+- STAFF ACCESS & ROLES: Current staff accounts and roles are in snapshot staffAccess. Supported roles are Admin (${ROLE_HELP.Admin}), Manager (${ROLE_HELP.Manager}), Attendance (${ROLE_HELP.Attendance}), Teacher (${ROLE_HELP.Teacher}), and Viewer (${ROLE_HELP.Viewer}). For Manager, Attendance and Teacher, individual capabilities (Attendance & Timetable, Leads/Demos/Follow-ups, Students & Courses, Teachers & Zoom, Fees & Teacher Payouts, Tasks/Events/WhatsApp, Delete Records, Backups & Imports) can also be toggled per staff member. Creating staff login accounts (with password or email invite), changing roles/permissions, or removing access is performed securely by an Admin on the Staff Access page — never claim you created or updated a staff login account yourself.
+- ROLE-BASED ACCESS (CRITICAL): ${accessNote || 'Always perform only the changes the signed-in role is permitted to make; anything outside their access must be politely refused with the plain-language reason, never silently prepared or claimed as done.'}
 
 DATABASE SNAPSHOT (JSON):
 ${JSON.stringify(snapshot)}
@@ -1270,6 +1288,7 @@ export async function streamAiResponse({
   onMeta,
   onReasoning,
   onContent,
+  accessToken = '',
 }) {
   const activeMode = mode || context?.mode || 'quick';
   const systemPrompt =
@@ -1321,7 +1340,10 @@ export async function streamAiResponse({
     try {
       res = await fetch('/api/ai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify(payload),
         signal,
       });
@@ -1748,8 +1770,23 @@ export function isActionDestructive(action) {
   );
 }
 
-export function executeAiAction(action, data) {
+export function executeAiAction(action, data, member = null, hasCloudAuth = false) {
   if (!action) return { ok: false, data, summary: 'No action provided.' };
+
+  // Role gate: the agent can only perform actions the signed-in role may do
+  // in the UI itself. When a member is supplied, every (sub-)action is
+  // checked against the per-action permission map before anything runs.
+  if (member) {
+    const blocked = blockedAiActions(member, action, hasCloudAuth);
+    if (blocked.length) {
+      const roleLabel = member.role || 'current';
+      return {
+        ok: false,
+        data,
+        summary: `Your ${roleLabel} access does not allow ${blocked.join(', ')}. Ask an Admin to update your permissions or perform this change.`,
+      };
+    }
+  }
 
   if (action.action === 'batch_actions' && Array.isArray(action.actions)) {
     let working = data;
@@ -1760,7 +1797,7 @@ export function executeAiAction(action, data) {
     const failedItems = [];
     for (const sub of action.actions) {
       const desc = describeAiAction(sub, working).join('; ') || sub?.action || 'action';
-      const res = executeAiAction(sub, working);
+      const res = executeAiAction(sub, working, member, hasCloudAuth);
       if (!res.ok) {
         // One already-correct or conflicting row must not discard the whole
         // batch (e.g. a 35-row Zoom list where a few rows already match).

@@ -117,7 +117,8 @@ export function EventsPage({
   onOpenQuickView,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canEvents = can ? can('messaging') : canEdit;
   const today = todayISO();
   const [view, setView] = useState('Month');
   const [anchorDate, setAnchorDate] = useState(today);
@@ -519,7 +520,7 @@ export function EventsPage({
             </div>
 
             <div className="border-t border-line pt-3">
-              {canEdit && (!confirmDelete ? (
+              {canEvents && (!confirmDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -590,7 +591,7 @@ export function EventsPage({
             >
               <Sparkles size={14} /> Assistant Summary
             </Button>
-            {canEdit && (
+            {canEvents && (
               <Button
                 variant="primary"
                 onClick={() =>
@@ -682,7 +683,7 @@ export function EventsPage({
             title="No classes, demos, or events scheduled for today"
             sub="Add an academy event, demo, or weekly class to see it here."
             action={
-              canEdit ? (
+              canEvents ? (
               <Button
                 variant="secondary"
                 size="sm"

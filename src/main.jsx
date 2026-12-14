@@ -144,17 +144,22 @@ import {
   reconcileZoomEvents,
   removeZoomMeeting,
   sendWhatsAppMessage,
+  setZoomAccessTokenProvider,
 } from './lib/zoom.js';
-import { Toast, useBodyScrollLock } from './components/ui.jsx';
+import { Button, ModalShell, TableSkeleton, Toast, ToastStack, useBodyScrollLock } from './components/ui.jsx';
 import {
+  PAGE_PERMISSION_MAP,
   PermissionsProvider,
   TABLE_PERMISSION_MAP,
+  blockedAiActions,
   canEditData,
   canEditTable,
   canManageStaff,
+  canMemberViewPage,
   canRemoveMember,
   canViewAllHistories,
   hasMemberPermission,
+  permissionLabel,
   resolveMember,
 } from './lib/permissions.js';
 import {
@@ -332,8 +337,11 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-14 text-xs text-muted">
-          <LoaderCircle className="animate-spin text-brand" size={18} /> Loading demos…
+        <div className="rounded-xl border border-line bg-white">
+          <div className="flex items-center gap-2 px-4 pt-4 text-xs text-muted">
+            <LoaderCircle className="animate-spin text-brand" size={16} /> Loading demos…
+          </div>
+          <TableSkeleton rows={6} cols={4} />
         </div>
       ) : error ? (
         <div className="rounded-xl border border-danger/20 bg-danger/10 px-4 py-8 text-center">
@@ -495,30 +503,98 @@ function App() {
   const [modal, setModal] = useState(null);
   const [calendarModal, setCalendarModal] = useState(null);
   const [selectedCourseSlug, setSelectedCourseSlug] = useState('');
-  const [toastState, setToastState] = useState({ message: '', onUndo: null });
+  const [toasts, setToasts] = useState([]);
+  const toastSeqRef = useRef(0);
+  const toastState = toasts[toasts.length - 1] || { message: '', onUndo: null, kind: 'success' };
+  const dismissToast = (id) => setToasts((prev) => prev.filter((t) => t.id !== id));
+  const pushToast = ({ message, kind = 'success', onUndo, onRetry, durationMs } = {}) => {
+    const text = String(message || '').trim();
+    if (!text) return null;
+    toastSeqRef.current += 1;
+    const id = `toast-${Date.now()}-${toastSeqRef.current}`;
+    setToasts((prev) => [...prev, { id, message: text, kind, onUndo, onRetry, durationMs }].slice(-3));
+    return id;
+  };
+  const setToastState = (next) => {
+    if (!next || !next.message) {
+      setToasts([]);
+      return;
+    }
+    setToasts([
+      {
+        id: `toast-compat-${Date.now()}`,
+        message: next.message,
+        kind: next.kind || 'success',
+        onUndo: next.onUndo,
+        onRetry: next.onRetry,
+      },
+    ]);
+  };
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const notifRef = useRef(null);
 
-  const notify = (message, undoSnapshot = null) => {
+  const [paletteRecents, setPaletteRecents] = useState(() => {
+    try {
+      const raw = localStorage.getItem('syb_palette_recents');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => x && x.title).slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+  const rememberPaletteItem = (item) => {
+    if (!item || !item.title) return;
+    setPaletteRecents((prev) => {
+      const next = [
+        { id: item.id, group: item.group, title: item.title, sub: item.sub || '' },
+        ...prev.filter((x) => x.id !== item.id),
+      ].slice(0, 8);
+      try {
+        localStorage.setItem('syb_palette_recents', JSON.stringify(next));
+      } catch {
+        // localStorage may be unavailable
+      }
+      return next;
+    });
+  };
+
+  const ERROR_TOAST_RE =
+    /(could not|failed|cannot|can't|unable|error|invalid|denied|no .*found|not found|only an? (administrator|authorized)|please sign in|sign in .*to|does not allow|no zoom|removed locally|partly applied|missing)/i;
+  const WARNING_TOAST_RE = /(already|no changes|nothing to|before you|confirm.*first)/i;
+
+  const detectToastKind = (text) => {
+    if (ERROR_TOAST_RE.test(text)) return 'error';
+    if (WARNING_TOAST_RE.test(text)) return 'warning';
+    return 'success';
+  };
+
+  const notify = (message, undoSnapshot = null, options = {}) => {
     const text = String(message || '');
     if (!text) {
-      setToastState({ message: '', onUndo: null });
+      setToasts([]);
       return;
     }
-    setToastState({
+    const kind = options.kind || detectToastKind(text);
+    pushToast({
       message: text,
+      kind,
+      durationMs: options.durationMs,
+      onRetry: options.onRetry,
       onUndo: undoSnapshot
         ? () => {
             setData(undoSnapshot);
-            setToastState({ message: 'Undid last change', onUndo: null });
+            pushToast({ message: 'Undid last change', kind: 'info' });
           }
-        : null,
+        : undefined,
     });
   };
-  const setToast = (message) => notify(message, null);
+  const setToast = (message, options) => notify(message, null, options);
+  const showSuccessToast = (message, undoSnapshot = null) => notify(message, undoSnapshot, { kind: 'success' });
+  const showErrorToast = (message, onRetry) => notify(message, null, { kind: 'error', onRetry });
 
   useBodyScrollLock(searchOpen || mobileMenu);
 
@@ -646,6 +722,14 @@ function App() {
 
     const client = createClient(url, anon);
     setBackend(client);
+    let cachedToken = '';
+    setZoomAccessTokenProvider(() => cachedToken);
+    client.auth.getSession().then(({ data }) => {
+      cachedToken = data?.session?.access_token || '';
+    }).catch(() => {});
+    const { data: zoomAuthSub } = client.auth.onAuthStateChange((_event, session) => {
+      cachedToken = session?.access_token || '';
+    });
 
     const loadMemberRole = async (user) => {
       if (!user) {
@@ -750,7 +834,11 @@ function App() {
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED') loadMemberRole(user);
     });
 
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      sub.subscription.unsubscribe();
+      zoomAuthSub.subscription.unsubscribe();
+      setZoomAccessTokenProvider(null);
+    };
   }, []);
 
   // Debounced Cloud Save
@@ -824,13 +912,7 @@ function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [backend, authState.user, cloudLoaded, sync]);
 
-  // Toast auto-dismiss
-  useEffect(() => {
-    if (!toastState.message) return undefined;
-    const ms = toastState.onUndo ? 6000 : 3000;
-    const t = setTimeout(() => setToastState({ message: '', onUndo: null }), ms);
-    return () => clearTimeout(t);
-  }, [toastState.message, toastState.onUndo]);
+  // Toast auto-dismiss is handled inside <Toast/> (per-toast timers).
 
   // Zoom connection status (for the Zoom page and the AI assistant).
   useEffect(() => {
@@ -1006,6 +1088,14 @@ function App() {
           setModal({ type: 'quick-add' });
         }
       }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = document.activeElement?.tagName;
+        const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || document.activeElement?.isContentEditable;
+        if (!typing) {
+          e.preventDefault();
+          setShortcutsOpen((x) => !x);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1097,6 +1187,15 @@ function App() {
     () => (data.demos || []).filter((x) => x.status === 'Scheduled' && !x.teacher).length,
     [data.demos]
   );
+  const pendingDemosCount = useMemo(
+    () =>
+      (data.demos || []).filter(
+        (x) =>
+          x.status !== 'Cancelled' &&
+          ((!x.status || x.status === 'Scheduled') && (!x.teacher || (x.date && x.date < today)))
+      ).length,
+    [data.demos, today]
+  );
   const incompleteStudentsCount = useMemo(
     () => (data.students || []).filter((x) => x.status === 'Enrolled' && (!x.teacher || !x.time)).length,
     [data.students]
@@ -1124,6 +1223,14 @@ function App() {
   );
 
   function go(p, options = {}) {
+    // Role gate: pages the signed-in role may not see are never shown, even
+    // when reached via a typed URL hash, a notification or a deep link.
+    if (!canMemberViewPage(member, p, hasCloudAuth)) {
+      setToast(
+        `Your ${member.role} access does not include ${p.toLowerCase()}. Ask an Admin to update your permissions.`
+      );
+      return;
+    }
     setPage(p);
     if (options.scheduleTab) setScheduleTab(options.scheduleTab);
     if (options.date) setAttendanceDate(options.date);
@@ -1418,25 +1525,38 @@ function App() {
     notify('Default academy courses restored', prevSnapshot);
   }
 
+  const recordDisplayName = (row) =>
+    row?.name || row?.person || row?.studentName || row?.title || row?.teacher || 'Record';
+
   function handleDeleteRecord(table, row) {
     if (!guardPerm('deleteRecords', 'delete records')) return;
     const prevSnapshot = data;
     setData((prev) => deleteRecordSynced(prev, table, row));
     setSelected(null);
-    notify('Deleted successfully', prevSnapshot);
+    notify(`${recordDisplayName(row)} deleted`, prevSnapshot);
   }
 
   function handleBulkDelete(table, ids) {
     if (!guardPerm('deleteRecords', 'delete records')) return;
     const prevSnapshot = data;
     let working = data;
+    const names = [];
     for (const idVal of ids) {
       const row = (working[table] || []).find((r) => r.id === idVal);
-      if (row) working = deleteRecordSynced(working, table, row);
+      if (row) {
+        names.push(recordDisplayName(row));
+        working = deleteRecordSynced(working, table, row);
+      }
     }
     setData(working);
     setSelected(null);
-    notify(`Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`, prevSnapshot);
+    const label =
+      names.length === 1
+        ? `${names[0]} deleted`
+        : names.length > 1
+          ? `${names.length} items deleted (${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''})`
+          : `Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`;
+    notify(label, prevSnapshot);
   }
 
   function handleMarkAttendance(row, field, value) {
@@ -2399,11 +2519,21 @@ function App() {
           mode: aiMode,
           replyStyle,
           canEdit,
+          memberRole: member.role,
+          memberPermissions: member.permissions,
           zoomConfigured: Boolean(zoomStatus.configured),
           zoomAccount: zoomStatus.account?.email || '',
         },
         mode: aiMode,
         signal: ctl.signal,
+        accessToken: await (async () => {
+          try {
+            const { data: sessionData } = await backend.auth.getSession();
+            return sessionData.session?.access_token || '';
+          } catch {
+            return '';
+          }
+        })(),
         onStatus: ({ phase: streamPhase, attempt, clientRetry, totalAttempts }) => {
           if (streamPhase === 'retrying') {
             firstTokenAt = null;
@@ -2502,7 +2632,7 @@ function App() {
         /zoom|account|email|tutor|student|add|assign|update|list/i.test(lastUserText);
 
       // Keep bulk Zoom pastes complete even if the model dropped rows or missed the block
-      if (canEdit && isZoomPaste) {
+      if (canEdit && isZoomPaste && hasMemberPermission(member, 'teachers', hasCloudAuth)) {
         if (!rawAction) {
           rawAction = { action: 'assign_zoom_accounts', accounts: pastedZoom };
           blockError = null;
@@ -2572,12 +2702,22 @@ function App() {
                 mode: aiMode,
                 replyStyle,
                 canEdit,
+                memberRole: member.role,
+                memberPermissions: member.permissions,
                 zoomConfigured: Boolean(zoomStatus.configured),
                 zoomAccount: zoomStatus.account?.email || '',
               },
               mode: aiMode,
               skipModels: triedModels,
               signal: ctl.signal,
+              accessToken: await (async () => {
+                try {
+                  const { data: sessionData } = await backend.auth.getSession();
+                  return sessionData.session?.access_token || '';
+                } catch {
+                  return '';
+                }
+              })(),
             });
             if (repairRes.model && !triedModels.includes(repairRes.model)) {
               triedModels.push(repairRes.model);
@@ -2594,14 +2734,17 @@ function App() {
       }
 
       const finishedAt = Date.now();
-      const acceptedAction = canEdit ? rawAction : null;
+      const roleBlocked = rawAction ? blockedAiActions(member, rawAction, hasCloudAuth) : [];
+      const acceptedAction = canEdit && rawAction && !roleBlocked.length ? rawAction : null;
 
       if (acceptedAction) {
         setPendingAction(acceptedAction);
       }
 
       const accessNote = canEdit
-        ? ''
+        ? roleBlocked.length
+          ? `Your ${member.role} access does not allow ${roleBlocked.join(', ')}. Ask an Admin to update your permissions or perform this change.`
+          : ''
         : member.isGuest
           ? 'You are not signed in, so I can only read, summarize, and copy academy information. Sign in with an authorized account to make changes.'
           : 'Your account has view-only access, so I can only read, summarize, and copy academy information. Ask an admin for edit access to make changes.';
@@ -2616,7 +2759,7 @@ function App() {
 
       // When a signed-out or view-only user asks for a change, always explain
       // the access limitation instead of silently dropping the prepared update.
-      if (!canEdit && (rawAction || CHANGE_REQUEST_RE.test(lastUserText))) {
+      if ((!canEdit || roleBlocked.length) && (rawAction || CHANGE_REQUEST_RE.test(lastUserText))) {
         contentText = contentText.includes(accessNote)
           ? contentText
           : `${contentText}\n\n${accessNote}`;
@@ -2681,7 +2824,10 @@ function App() {
         });
       } else {
         const lastUserText = lastUser?.content || '';
-        const pastedZoom = canEdit ? extractZoomAccountsFromText(lastUserText) : [];
+        const pastedZoom =
+          canEdit && hasMemberPermission(member, 'teachers', hasCloudAuth)
+            ? extractZoomAccountsFromText(lastUserText)
+            : [];
         const isZoomPaste =
           canEdit &&
           pastedZoom.length >= 2 &&
@@ -2758,6 +2904,25 @@ function App() {
   }
 
   async function runSingleAiSideEffect(fx, { createdMeetings = [] } = {}) {
+    // Role gate for side effects: WhatsApp/Zoom side effects only run when the
+    // signed-in role holds the matching permission (messaging / teachers).
+    if (fx?.type === 'send_whatsapp' && !hasMemberPermission(member, 'messaging', hasCloudAuth)) {
+      return {
+        ok: false,
+        error: 'permission',
+        text: `Could not send the WhatsApp message — your ${member.role} access does not include Tasks, Events & WhatsApp.`,
+      };
+    }
+    if (
+      (fx?.type === 'create_zoom_meeting' || fx?.type === 'send_zoom_links') &&
+      !hasMemberPermission(member, 'teachers', hasCloudAuth)
+    ) {
+      return {
+        ok: false,
+        error: 'permission',
+        text: `Could not run the Zoom action — your ${member.role} access does not include Teachers & Zoom.`,
+      };
+    }
     if (fx?.type === 'copy_demo_link') {
       const p = fx.payload || {};
       const url = buildDemoShareLink({
@@ -2910,6 +3075,8 @@ function App() {
           mode: 'goal',
           replyStyle,
           canEdit,
+          memberRole: member.role,
+          memberPermissions: member.permissions,
           zoomConfigured: Boolean(zoomStatus.configured),
           zoomAccount: zoomStatus.account?.email || '',
         },
@@ -3149,8 +3316,16 @@ function App() {
   async function confirmPendingAiAction() {
     if (!pendingAction) return;
     if (!guardEdit()) return;
+    const blockedNow = blockedAiActions(member, pendingAction, hasCloudAuth);
+    if (blockedNow.length) {
+      const msg = `Your ${member.role} access does not allow ${blockedNow.join(', ')}. Ask an Admin to update your permissions or perform this change.`;
+      setToast(msg);
+      setChat((c) => [...c, { role: 'assistant', content: msg, error: true }]);
+      setPendingAction(null);
+      return;
+    }
     const snapshotBefore = data;
-    const result = executeAiAction(pendingAction, data);
+    const result = executeAiAction(pendingAction, data, member, hasCloudAuth);
     if (!result.ok) {
       setToast(result.summary);
       setChat((c) => [...c, { role: 'assistant', content: result.summary, error: true }]);
@@ -3294,11 +3469,24 @@ function App() {
       for (const t of ['tasks', 'events', 'intake', 'students', 'demos', 'leads', 'teachers', 'slots', 'zoom']) {
         for (const r of data[t] || []) {
           if (Object.values(r).some((v) => String(v || '').toLowerCase().includes(q))) {
+            const subBits = [
+              r.course,
+              r.teacher,
+              r.subjects,
+              r.plan,
+              r.weekday,
+              r.date ? prettyDate(r.date) : '',
+              r.status,
+              r.category,
+              r.phone,
+            ]
+              .map((v) => String(v || '').trim())
+              .filter(Boolean);
             items.push({
               id: `rec-${t}-${r.id}`,
               group: TABLES[t].title,
               title: r.name || r.title || r.studentName || r.person || r.id,
-              sub: `${r.id} · ${r.course || r.category || r.weekday || r.status || ''}`,
+              sub: subBits.slice(0, 3).join(' · ') || TABLES[t].title,
               run: () => {
                 if (t === 'slots') go('Schedule', { scheduleTab: 'Slots' });
                 else go(TABLES[t].title, { selected: r });
@@ -3317,8 +3505,21 @@ function App() {
       });
     }
 
+    if (!q && paletteRecents.length) {
+      const recentItems = paletteRecents
+        .map((r) => {
+          const live = items.find((x) => x.id === r.id);
+          if (live) return live;
+          if (r.group === 'Page') return { ...r, run: () => go(r.title) };
+          return null;
+        })
+        .filter(Boolean);
+      const seen = new Set(recentItems.map((x) => x.id));
+      return [...recentItems, ...items.filter((x) => !seen.has(x.id))].slice(0, 12);
+    }
+
     return items.slice(0, q ? 18 : 12);
-  }, [globalQuery, data, canEdit, today, nav, mergedCourses.courses]);
+  }, [globalQuery, data, canEdit, today, nav, mergedCourses.courses, paletteRecents]);
 
   useEffect(() => {
     setPaletteIndex(0);
@@ -3327,8 +3528,13 @@ function App() {
   // Auth loading / login screens
   if (!authState.ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center gap-2.5 bg-pale text-xs text-muted">
-        <LoaderCircle className="animate-spin text-brand" size={18} /> Connecting to your workspace…
+      <div className="mx-auto w-full max-w-3xl px-4 py-10">
+        <div className="flex items-center gap-2.5 text-xs text-muted">
+          <LoaderCircle className="animate-spin text-brand" size={18} /> Connecting to your workspace…
+        </div>
+        <div className="mt-6">
+          <TableSkeleton rows={6} cols={4} />
+        </div>
       </div>
     );
   }
@@ -3357,10 +3563,17 @@ function App() {
           onRetry={() => { void loadDemoView(); }}
           onSignIn={enterLogin}
         />
-        <Toast
-          message={toastState.message}
-          onUndo={toastState.onUndo}
-          onDismiss={() => setToastState({ message: '', onUndo: null })}
+        <ToastStack
+          toasts={toasts}
+          onDismiss={dismissToast}
+          onUndo={(t) => {
+            t.onUndo?.();
+            dismissToast(t.id);
+          }}
+          onRetry={(t) => {
+            t.onRetry?.();
+            dismissToast(t.id);
+          }}
         />
       </div>
     );
@@ -3436,7 +3649,13 @@ function App() {
         </div>
 
         <nav className="min-h-0 flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain [scrollbar-width:none]">
-          {nav.map(([section, items]) => (
+          {nav
+            .map(([section, items]) => [
+              section,
+              items.filter(([label]) => canMemberViewPage(member, label, hasCloudAuth)),
+            ])
+            .filter(([, items]) => items.length > 0)
+            .map(([section, items]) => (
             <div key={section}>
               <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-muted">
                 {section}
@@ -3485,6 +3704,14 @@ function App() {
                       {label === 'Follow-ups' && followUpPipeline.counts.total > 0 && (
                         <span className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold">
                           {followUpPipeline.counts.total}
+                        </span>
+                      )}
+                      {label === 'Demos' && pendingDemosCount > 0 && (
+                        <span
+                          className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold"
+                          title={`${pendingDemosCount} demo(s) need teacher or outcome update`}
+                        >
+                          {pendingDemosCount}
                         </span>
                       )}
                       {label === 'Courses' && (
@@ -3594,7 +3821,15 @@ function App() {
             {canEdit && (
               <button
                 type="button"
-                onClick={() => setModal({ type: 'quick-add' })}
+                onClick={() => {
+                  if (!canMemberViewPage(member, page, hasCloudAuth)) {
+                    setToast(
+                      `Your ${member.role} access does not include ${page.toLowerCase()}. Ask an Admin to update your permissions.`
+                    );
+                    return;
+                  }
+                  setModal({ type: 'quick-add' });
+                }}
                 title="Quick Add (Task, Event, Lead, Demo, Follow-up, Student, Class, Coverup)"
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-brand px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-2 sm:px-3"
               >
@@ -3619,10 +3854,15 @@ function App() {
             <button
               type="button"
               title="Copy direct page link"
-              onClick={() => {
+              aria-label="Copy direct page link"
+              onClick={async () => {
                 const url = `${location.origin}${location.pathname}#${page.toLowerCase().replaceAll(' ', '-')}`;
-                navigator.clipboard?.writeText(url);
-                setToast('Direct page link copied');
+                try {
+                  await navigator.clipboard.writeText(url);
+                  setToast('Direct page link copied');
+                } catch {
+                  setToast('Could not copy the link — browser permission chahiye');
+                }
               }}
               className="grid size-9 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
             >
@@ -3703,6 +3943,36 @@ function App() {
           </div>
         </header>
 
+        {shortcutsOpen && (
+          <ModalShell
+            eyebrow="KEYBOARD SHORTCUTS"
+            title="Keyboard shortcuts"
+            sub="Tez kaam ke liye ye keys istemal karein. ? dabayein to ye panel dobara band ho jayega."
+            onClose={() => setShortcutsOpen(false)}
+            footer={
+              <Button variant="primary" onClick={() => setShortcutsOpen(false)}>
+                Done
+              </Button>
+            }
+          >
+            <div className="space-y-2 text-xs">
+              {[
+                ['Ctrl / ⌘ + K', 'Search — student, teacher, demo, page kuch bhi'],
+                ['Ctrl / ⌘ + J', 'SYB Agent kholein / minimize karein'],
+                ['Alt + N', 'Quick Add kholein'],
+                ['?', 'Ye shortcuts panel'],
+                ['Esc', 'Search / panel band karein'],
+                ['↑ / ↓ + Enter', 'Search mein result select karke kholein'],
+              ].map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-pale/60 px-3 py-2.5">
+                  <kbd className="shrink-0 rounded border border-line bg-white px-2 py-0.5 text-[11px] font-bold text-ink">{keys}</kbd>
+                  <span className="min-w-0 flex-1 text-right text-muted">{desc}</span>
+                </div>
+              ))}
+            </div>
+          </ModalShell>
+        )}
+
         {/* Command Palette & Global Search Modal */}
         {searchOpen && (
           <div
@@ -3732,6 +4002,7 @@ function App() {
                       );
                     } else if (e.key === 'Enter' && commandItems[paletteIndex]) {
                       e.preventDefault();
+                      rememberPaletteItem(commandItems[paletteIndex]);
                       commandItems[paletteIndex].run();
                       setGlobalQuery('');
                       setSearchOpen(false);
@@ -3758,6 +4029,7 @@ function App() {
                       type="button"
                       onMouseEnter={() => setPaletteIndex(idx)}
                       onClick={() => {
+                        rememberPaletteItem(item);
                         item.run();
                         setGlobalQuery('');
                         setSearchOpen(false);
@@ -3895,7 +4167,7 @@ function App() {
             />
           )}
 
-          {page === 'Teacher Payouts' && (
+          {page === 'Teacher Payouts' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <TeacherPayoutsPage
               data={data}
               go={go}
@@ -3906,7 +4178,7 @@ function App() {
             />
           )}
 
-          {page === 'Courses' && (
+          {page === 'Courses' && canEdit && (
             <CoursesPage
               data={data}
               go={go}
@@ -3920,15 +4192,15 @@ function App() {
             />
           )}
 
-          {page === 'Payment Details' && (
+          {page === 'Payment Details' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <PaymentDetailsPage data={data} onNotify={setToast} askPrompt={askPrompt} />
           )}
 
-          {page === 'WhatsApp Inbox' && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}
-          {page === 'WhatsApp Web' && <WhatsAppInboxPage onNotify={setToast} initialTab="web" />}
-          {page === 'WhatsApp Bot' && <WhatsAppBotPage onNotify={setToast} />}
+          {page === 'WhatsApp Inbox' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}
+          {page === 'WhatsApp Web' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="web" />}
+          {page === 'WhatsApp Bot' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppBotPage onNotify={setToast} />}
 
-          {page === 'Zoom Meetings' && (
+          {page === 'Zoom Meetings' && hasMemberPermission(member, 'teachers', hasCloudAuth) && (
             <ZoomPage
               data={data}
               canEdit={canEdit}
@@ -4011,7 +4283,7 @@ function App() {
             />
           )}
 
-          {page === 'Staff Access' && (
+          {page === 'Staff Access' && isAdmin && (
             <StaffAccessPage
               users={data.users || []}
               hasCloudAuth={hasCloudAuth}
@@ -4026,7 +4298,7 @@ function App() {
             />
           )}
 
-          {page === 'Settings' && (
+          {page === 'Settings' && isAdmin && (
             <SettingsPage
               data={data}
               store={store}
@@ -4069,7 +4341,12 @@ function App() {
           ['Attendance', 'Attendance', ListChecks, pendingCount > 0 ? pendingCount : 0],
           ['Students', 'Students', GraduationCap, 0],
           ['Tasks', 'Tasks', CheckSquare, openTasksCount > 0 ? openTasksCount : 0],
-        ].map(([targetPage, label, Icon, badge]) => {
+        ]
+          .filter(
+            ([targetPage]) =>
+              targetPage !== 'Students' || hasMemberPermission(member, 'students', hasCloudAuth)
+          )
+          .map(([targetPage, label, Icon, badge]) => {
           const active = page === targetPage;
           return (
             <button
@@ -4213,7 +4490,12 @@ function App() {
           onDeleteConversation={deleteConversation}
           member={member}
           isAdmin={canSeeAllHistories}
-          canApplyActions={canEdit}
+        canApplyActions={canEdit}
+        accessLabel={
+          member.isGuest
+            ? 'Sign in with an authorized account to apply changes.'
+            : `Your ${member.role} access cannot apply this change.`
+        }
         />
       )}
 
@@ -4284,10 +4566,17 @@ function App() {
         />
       )}
 
-      <Toast
-        message={toastState.message}
-        onUndo={toastState.onUndo}
-        onDismiss={() => setToastState({ message: '', onUndo: null })}
+      <ToastStack
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onUndo={(t) => {
+          t.onUndo?.();
+          dismissToast(t.id);
+        }}
+        onRetry={(t) => {
+          t.onRetry?.();
+          dismissToast(t.id);
+        }}
       />
       </div>
     </PermissionsProvider>

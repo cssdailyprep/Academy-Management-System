@@ -1,5 +1,5 @@
-const RANK = { Viewer: 0, Attendance: 1, Manager: 2, Admin: 3 };
-const SUPPORTED_ROLES = ['Admin', 'Manager', 'Attendance', 'Viewer'];
+const RANK = { Viewer: 0, Attendance: 1, Teacher: 1, Manager: 2, Admin: 3 };
+const SUPPORTED_ROLES = ['Admin', 'Manager', 'Attendance', 'Teacher', 'Viewer'];
 const SUPPORTED_STATUSES = ['Active', 'Disabled', 'Invited'];
 
 const ROLE_PRESETS = {
@@ -24,6 +24,16 @@ const ROLE_PRESETS = {
     manageBackups: false,
   },
   Attendance: {
+    attendance: true,
+    admissions: false,
+    students: false,
+    teachers: false,
+    finance: false,
+    messaging: true,
+    deleteRecords: false,
+    manageBackups: false,
+  },
+  Teacher: {
     attendance: true,
     admissions: false,
     students: false,

@@ -31,7 +31,8 @@ export function IssuesPage({
   onOpenQuickView,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canFixIssue = can ? can('attendance') : canEdit;
   const [typeFilter, setTypeFilter] = useState('all');
   const [teacherFilter, setTeacherFilter] = useState('All');
   const [timeFilter, setTimeFilter] = useState('all');
@@ -118,7 +119,7 @@ export function IssuesPage({
         </div>
       </div>
 
-      {item.record && canEdit && (
+      {item.record && canFixIssue && (
         <div className="flex items-center justify-end">
           <Button
             size="sm"
@@ -334,7 +335,7 @@ export function IssuesPage({
                       )}{' '}
                       Move this booking inside the teacher’s hours, or update the teacher’s weekly hours if they changed.
                     </span>
-                    {canEdit && conflict.itemA.record && (
+                    {canFixIssue && conflict.itemA.record && (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -353,7 +354,7 @@ export function IssuesPage({
                       <b>{prettyDate(conflict.date)}</b>? Mark their attendance to free this time for the demo:
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
-                      {canEdit && (
+                      {canFixIssue && (
                         <>
                           <Button
                             size="sm"

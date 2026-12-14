@@ -60,6 +60,42 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+// Optional per-IP rate limit for signed-out AI use (10 requests/minute),
+// enforced server-side so the client-side counter cannot be bypassed.
+// Signed-in requests (valid Supabase token) are not limited here; the
+// client additionally tracks the signed-out limit itself.
+const signedOutHits = new Map();
+function takeSignedOutSlot(ip) {
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const hits = (signedOutHits.get(ip) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= 10) {
+    signedOutHits.set(ip, hits);
+    return false;
+  }
+  hits.push(now);
+  signedOutHits.set(ip, hits);
+  return true;
+}
+
+async function hasValidUserToken(request, env) {
+  const base = String(env.SUPABASE_URL || env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const anon = String(env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const header = request.headers.get('authorization') || '';
+  const token = header.replace(/^Bearer\s+/i, '').trim();
+  if (!token || !base || !anon) return false;
+  try {
+    const res = await fetch(`${base}/auth/v1/user`, {
+      headers: { apikey: anon, Authorization: `Bearer ${token}` },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function formatUpstreamError(status, message) {
   const msg = String(message || '');
   if (status === 401 || status === 403 || /unauthor|invalid.*key|api.?key/i.test(msg)) {
@@ -195,6 +231,24 @@ export async function onRequestPost({ request, env }) {
       },
       503
     );
+  }
+
+  // Signed-out visitors get at most 10 AI requests per minute (server-side).
+  const signedIn = await hasValidUserToken(request, env);
+  if (!signedIn) {
+    const ip =
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for') ||
+      'signed-out';
+    if (!takeSignedOutSlot(ip)) {
+      return jsonResponse(
+        {
+          error:
+            'The assistant allows 10 messages per minute while signed out. Please wait a moment, or sign in for unlimited use.',
+        },
+        429
+      );
+    }
   }
 
   let body;

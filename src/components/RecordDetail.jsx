@@ -64,6 +64,10 @@ export function RecordDetail({
   const { canEdit, canManageStaff, can, canEditTable, member } = usePermissions();
   const canModifyThisRecord = table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit);
   const canDeleteThisRecord = table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit);
+  const canFinance = can ? can('finance') : canEdit;
+  const canAdmissions = can ? can('admissions') : canEdit;
+  const canAttendancePerm = can ? can('attendance') : canEdit;
+  const canTeachersPerm = can ? can('teachers') : canEdit;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPayment, setCopiedPayment] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -199,7 +203,7 @@ export function RecordDetail({
               <Badge status={row.status || 'Active'}>{row.status || 'Active'}</Badge>
             </div>
 
-            {table === 'students' && row.status === 'Follow-up' && onConfirmPaymentAndEnroll && canEdit && (
+            {table === 'students' && row.status === 'Follow-up' && onConfirmPaymentAndEnroll && canFinance && (
               <Button
                 size="sm"
                 variant="primary"
@@ -255,7 +259,7 @@ export function RecordDetail({
             )}
 
             <div className="grid grid-cols-2 gap-1.5">
-              {['students', 'demos', 'leads'].includes(table) && (
+              {canFinance && ['students', 'demos', 'leads'].includes(table) && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -318,7 +322,7 @@ export function RecordDetail({
                   {copiedDemoInfo ? 'Copied Demo' : 'Demo Info'}
                 </Button>
               )}
-              {table === 'students' && row.status === 'Enrolled' && !isPaymentConfirmed(row.payment) && onMoveToFollowUp && canEdit && (
+              {table === 'students' && row.status === 'Enrolled' && !isPaymentConfirmed(row.payment) && onMoveToFollowUp && canAdmissions && (
                 <Button
                   size="sm"
                   variant="soft"
@@ -587,7 +591,7 @@ export function RecordDetail({
                       className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        {canEdit ? (
+                        {canAttendancePerm ? (
                           <button
                             type="button"
                             onClick={() => setModal({ type: 'record', table: 'slots', record: sl })}
@@ -658,7 +662,7 @@ export function RecordDetail({
                   No fixed hours saved yet. Bookings for this teacher are checked only against their existing classes and demos.
                 </p>
               )}
-              {canEdit && (
+              {canTeachersPerm && (
                 <button
                   type="button"
                   onClick={() => setModal({ type: 'record', table: 'teachers', record: row })}

@@ -122,7 +122,8 @@ export function TasksPage({
   onOpenQuickView,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canTasks = can ? can('messaging') : canEdit;
   const today = todayISO();
   const [view, setView] = useState('Board');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -499,7 +500,7 @@ export function TasksPage({
         </div>
 
         <div className="border-t border-line pt-4">
-          {canEdit && (!confirmDelete ? (
+          {canTasks && (!confirmDelete ? (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
@@ -566,7 +567,7 @@ export function TasksPage({
             >
               <Sparkles size={14} /> Prioritize Tasks
             </Button>
-            {canEdit && (
+            {canTasks && (
               <Button
                 variant="primary"
                 onClick={() =>
@@ -638,7 +639,7 @@ export function TasksPage({
       </div>
 
       {/* Inline Quick Add Bar */}
-      {canEdit && (
+      {canTasks && (
       <Card className="p-3 sm:p-3.5">
         <form onSubmit={handleQuickSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="flex flex-1 items-center gap-2 rounded-lg border border-line bg-pale/60 px-3 py-2 focus-within:border-brand-2 focus-within:bg-white">

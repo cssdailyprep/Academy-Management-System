@@ -495,6 +495,7 @@ export function ChatPanel({
   member,
   isAdmin,
   canApplyActions = true,
+  accessLabel = '',
 }) {
   const [layoutSize, setLayoutSize] = useState(() => {
     try {
@@ -1291,7 +1292,7 @@ export function ChatPanel({
                   <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                     {!canApplyActions && (
                       <span className="mr-auto text-[11px] font-medium text-danger">
-                        Sign in with an authorized account to apply changes.
+                        {accessLabel || 'Sign in with an authorized account to apply changes.'}
                       </span>
                     )}
                     <button
@@ -1382,7 +1383,11 @@ export function ChatPanel({
                 <span>Goal Mode</span>
               </span>
               <span className="font-medium text-brand/80">
-                {canApplyActions ? 'Auto-retries & verifies until done' : 'Read-only · Sign in to save'}
+                {canApplyActions
+                  ? 'Auto-retries & verifies until done'
+                  : member?.isGuest
+                    ? 'Read-only · Sign in to save'
+                    : `Read-only for ${member?.role || 'your'} role`}
               </span>
             </div>
           )}

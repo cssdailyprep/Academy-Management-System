@@ -1,13 +1,14 @@
 import React, { createContext, useContext } from 'react';
 
-export const ROLE_RANK = { Viewer: 0, Attendance: 1, Manager: 2, Admin: 3 };
+export const ROLE_RANK = { Viewer: 0, Attendance: 1, Teacher: 1, Manager: 2, Admin: 3 };
 
-export const ROLE_ORDER = ['Admin', 'Manager', 'Attendance', 'Viewer'];
+export const ROLE_ORDER = ['Admin', 'Manager', 'Attendance', 'Teacher', 'Viewer'];
 
 export const ROLE_HELP = {
   Admin: 'Full access to all academy sections, teacher payouts, backups, and creating/managing staff accounts.',
   Manager: 'Day-to-day academy operations: admissions, students, attendance, teachers, and Zoom.',
   Attendance: 'Focused on daily classes: mark attendance, schedule coverups, and view timetables.',
+  Teacher: 'Teacher login: mark own classes, schedule coverups, and view timetables only.',
   Viewer: 'View-only access: can read and copy information without adding, editing, or deleting.',
 };
 
@@ -85,6 +86,20 @@ export const ROLE_PERMISSION_PRESETS = {
     deleteRecords: false,
     manageBackups: false,
   },
+  // Teacher login: attendance/timetable work only (mark classes, coverups,
+  // own tasks/events). No admissions, students, teachers/Zoom, finance,
+  // deletes, backups or WhatsApp control. Kept in sync with
+  // functions/api/members.js ROLE_PRESETS.
+  Teacher: {
+    attendance: true,
+    admissions: false,
+    students: false,
+    teachers: false,
+    finance: false,
+    messaging: true,
+    deleteRecords: false,
+    manageBackups: false,
+  },
   Viewer: {
     attendance: false,
     admissions: false,
@@ -106,9 +121,74 @@ export const TABLE_PERMISSION_MAP = {
   students: 'students',
   teachers: 'teachers',
   zoom: 'teachers',
+  zoomMeetings: 'teachers',
   tasks: 'messaging',
   events: 'messaging',
+  courses: 'students',
 };
+
+// Which app pages/sections each role may SEE in the UI. A page key maps to a
+// permission key (or a special gate): the nav entry, mobile bar entry and page
+// body are hidden unless the signed-in member has that permission. Pages not
+// listed here stay visible to every signed-in member (read-only where the
+// role lacks the matching write permission). Signed-out/Preview visitors only
+// ever get the limited preview pages — never finance, staff or settings.
+export const PAGE_PERMISSION_MAP = {
+  'Teacher Payouts': 'finance',
+  'Payment Details': 'finance',
+  'Staff Access': '__admin',
+  Settings: '__admin',
+  'WhatsApp Inbox': 'messaging',
+  'WhatsApp Web': 'messaging',
+  'WhatsApp Bot': 'messaging',
+  'Zoom Meetings': 'teachers',
+  'Zoom Accounts': 'teachers',
+  Courses: '__anyWrite',
+};
+
+// AI action -> permission key(s) required to execute it. The SYB Agent (and
+// Goal Mode) may only perform actions the signed-in role is allowed to do;
+// anything else is refused with a plain-language explanation. Keyed by the
+// action type emitted in ```academy-action blocks.
+export const AI_ACTION_PERMISSION_MAP = {
+  mark_attendance: 'attendance',
+  toggle_conducted: 'attendance',
+  approve_slot: 'attendance',
+  bulk_mark_attendance: 'attendance',
+  schedule_coverup_class: 'attendance',
+  add_record: '__table',
+  update_record: '__table',
+  bulk_update_records: '__table',
+  enroll_from_demo: 'students',
+  move_to_followup: 'admissions',
+  update_followup: 'admissions',
+  mark_followup_not_joining: 'admissions',
+  confirm_payment_and_enroll: 'finance',
+  convert_lead_to_demo: 'admissions',
+  complete_task: 'messaging',
+  update_task_status: 'messaging',
+  add_task_checklist_item: 'messaging',
+  toggle_task_checklist_item: 'messaging',
+  assign_zoom_accounts: 'teachers',
+  create_zoom_meeting: 'teachers',
+  send_zoom_links: 'teachers',
+  add_course: 'students',
+  update_course: 'students',
+  delete_course: 'deleteRecords',
+  delete_record: 'deleteRecords',
+  sync_database_audit: 'manageBackups',
+  send_whatsapp_message: 'messaging',
+  share_demo_view: '__signedIn',
+};
+
+export function aiActionPermissionKey(action) {
+  if (!action || typeof action !== 'object') return null;
+  if (action.action === 'batch_actions' && Array.isArray(action.actions)) return null; // checked per sub-action
+  const mapped = AI_ACTION_PERMISSION_MAP[action.action];
+  if (mapped === undefined) return '__none'; // unknown action type: never executable for anyone
+  if (mapped === '__table') return TABLE_PERMISSION_MAP[action.table] || '__none';
+  return mapped;
+}
 
 const lower = (v) => String(v || '').trim().toLowerCase();
 
@@ -224,6 +304,61 @@ export function canManageStaff(member) {
 
 export function canViewAllHistories(member) {
   return Boolean(member && member.rank >= ROLE_RANK.Admin);
+}
+
+/** Plain-language label for a permission key (for role-blocked messages). */
+export function permissionLabel(permKey) {
+  const item = PERMISSION_ITEMS.find((p) => p.key === permKey);
+  return item ? item.label : 'this change';
+}
+
+/**
+ * Can the member execute this AI action type? Uses the per-action permission
+ * map so the SYB Agent (Normal + Goal) can never perform a change the
+ * signed-in role is not allowed to make in the normal UI either.
+ */
+export function canMemberRunAiAction(member, action, hasCloudAuth = false) {
+  if (!member || !action) return false;
+  if (action.action === 'batch_actions' && Array.isArray(action.actions)) {
+    return action.actions.length > 0 && action.actions.every((sub) => canMemberRunAiAction(member, sub, hasCloudAuth));
+  }
+  const key = aiActionPermissionKey(action);
+  if (key === '__none') return false;
+  if (key === '__signedIn') {
+    if (!hasCloudAuth) return true; // Local-only mode has no account system.
+    return !member.isGuest && member.status === 'Active';
+  }
+  if (key === '__admin') return canManageStaff(member);
+  return hasMemberPermission(member, key, hasCloudAuth);
+}
+
+/** Human-readable list of blocked AI actions (for refusal messages). */
+export function blockedAiActions(member, action, hasCloudAuth = false) {
+  if (!action) return [];
+  const flat = action.action === 'batch_actions' && Array.isArray(action.actions) ? action.actions : [action];
+  return flat
+    .filter((sub) => !canMemberRunAiAction(member, sub, hasCloudAuth))
+    .map((sub) => {
+      const key = aiActionPermissionKey(sub);
+      const label =
+        key === '__signedIn'
+          ? 'signed-in access'
+          : key === '__admin'
+            ? 'administrator access'
+            : key === '__none'
+              ? 'unsupported action'
+              : permissionLabel(key);
+      return `${sub.action || 'action'} (${label})`;
+    });
+}
+
+/** Can the member see this app page? (Nav/page-body visibility gate.) */
+export function canMemberViewPage(member, page, hasCloudAuth = false) {
+  const key = PAGE_PERMISSION_MAP[page];
+  if (!key) return true;
+  if (key === '__admin') return canManageStaff(member);
+  if (key === '__anyWrite') return canEditData(member, hasCloudAuth);
+  return hasMemberPermission(member, key, hasCloudAuth);
 }
 
 export function canRemoveMember(actor, target) {
