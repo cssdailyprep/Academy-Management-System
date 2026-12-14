@@ -498,6 +498,34 @@ export const isSessionConducted = (s) =>
       s.conducted !== false
   );
 
+// Coverup eligibility (single source of truth, 2026-12-14): a regular class SME
+// that was NOT conducted can be rescheduled as a Coverup Class in ANY case —
+// student Absent/Excused, teacher Absent/Excused, both Present but marked
+// Not Conducted, mixed marks, or a past class still unmarked. Cancelled
+// classes, demos, coverup classes themselves, templates, and future classes
+// (date > today, not yet due) never qualify. Ref date defaults to today (PKT).
+export const isCoverupEligible = (s, refDate = todayISO()) =>
+  Boolean(
+    s &&
+      !s.cancelled &&
+      !s.template &&
+      s.type !== 'Demo' &&
+      s.type !== 'Coverup' &&
+      s.date &&
+      s.date <= refDate &&
+      !isSessionConducted(s)
+  );
+
+// Human-readable reason a class is eligible for a coverup (Not Conducted cases).
+export const coverupReasonFor = (s) => {
+  if (!s || isSessionConducted(s)) return '';
+  if (isAbsenceMark(s.studentMark)) return s.studentMark === 'Absent' ? 'Student absent' : 'Student excused';
+  if (isAbsenceMark(s.teacherMark)) return s.teacherMark === 'Absent' ? 'Teacher absent' : 'Teacher excused';
+  if (s.studentMark === 'Present' && s.teacherMark === 'Present') return 'Marked not conducted';
+  if (s.studentMark === 'Present' || s.teacherMark === 'Present') return 'Not conducted';
+  return 'Class not held (unmarked)';
+};
+
 export const isDemoConducted = (d) =>
   Boolean(d && ['Done', 'Successful', 'Unsuccessful', 'Not joining'].includes(d.status));
 
@@ -5227,8 +5255,10 @@ export function getStudentCoverupLedger(student, data) {
         (sNorm && normalize(sessionStudentName(s)) === sNorm))
   );
 
+  // Any Not Conducted regular class (past/today) can be rescheduled as a
+  // coverup — not only student Absent/Excused (AGENTS.md §3.3, 2026-12-14).
   const missedSessions = allSessions
-    .filter((s) => s.type !== 'Coverup' && isAbsenceMark(s.studentMark))
+    .filter((s) => isCoverupEligible(s))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (a.time || '').localeCompare(b.time || ''));
 
   const coverupSessions = allSessions
@@ -5467,6 +5497,12 @@ export function getStudentAttendanceCalendar(student, data, yearInput, monthInde
         if (primary.studentMark === 'Present') {
           state = 'present';
           summary.present++;
+          // Present but Not Conducted (e.g. teacher absent/excused or marked
+          // not conducted) still needs a coverup reschedule.
+          if (!isSessionConducted(primary)) {
+            if (coveredBy) summary.coveredMissed++;
+            else summary.needsCoverup++;
+          }
         } else if (primary.studentMark === 'Absent') {
           state = 'absent';
           summary.absent++;
@@ -5480,6 +5516,10 @@ export function getStudentAttendanceCalendar(student, data, yearInput, monthInde
         } else if (dateStr < today) {
           state = 'unmarked';
           summary.pending++;
+          // Past unmarked class never happened as far as records show — it
+          // can be rescheduled as a coverup (does not inflate present/absent).
+          if (coveredBy) summary.coveredMissed++;
+          else summary.needsCoverup++;
         } else {
           state = 'scheduled';
           summary.pending++;

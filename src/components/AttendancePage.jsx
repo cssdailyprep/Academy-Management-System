@@ -25,6 +25,7 @@ import {
   getStudentSummary,
   getTeacherSummary,
   isSessionConducted,
+  isCoverupEligible,
   sessionStudentName,
 } from '../lib/syncEngine.js';
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
@@ -682,9 +683,7 @@ export function AttendancePage({
                             </button>
                           )}
                         </div>
-                        {r.type !== 'Demo' &&
-                          r.type !== 'Coverup' &&
-                          (r.studentMark === 'Absent' || r.studentMark === 'Excused') &&
+                        {isCoverupEligible(r) &&
                           (() => {
                             const existingCover = coverupForMissedRow(r);
                             return existingCover ? (
@@ -707,8 +706,8 @@ export function AttendancePage({
                 </div>
 
                 {/* Desktop Table */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full border-collapse text-left text-xs">
+                <div className="hidden overflow-hidden md:block">
+                  <table className="w-full table-fixed border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                         <SortableTh label="Time" sortKey="time" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -812,9 +811,7 @@ export function AttendancePage({
                               {r.bookingCheck && r.bookingCheck !== 'Booked' && (
                                 <Badge status={r.bookingCheck}>{r.bookingCheck}</Badge>
                               )}
-                              {r.type !== 'Demo' &&
-                                r.type !== 'Coverup' &&
-                                (r.studentMark === 'Absent' || r.studentMark === 'Excused') &&
+                              {isCoverupEligible(r) &&
                                 (() => {
                                   const existingCover = coverupForMissedRow(r);
                                   return existingCover ? (
@@ -944,8 +941,8 @@ export function AttendancePage({
                   ))}
                 </div>
 
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full border-collapse text-left text-xs">
+                <div className="hidden overflow-hidden md:block">
+                  <table className="w-full table-fixed border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                         <SortableTh label="Date" sortKey="date" defaultDir="desc" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -1038,7 +1035,7 @@ export function AttendancePage({
               <EmptyState
                 icon={RefreshCw}
                 title="No missed classes or coverup classes yet"
-                sub="Whenever a regular class is marked Absent or Excused, you can book a synced coverup in a free 1-hour teacher window."
+                sub="Whenever a regular class is not conducted (student or teacher absent/excused, marked not conducted, or a past class left unmarked), you can book a synced coverup in a free 1-hour teacher window."
               />
             ) : (
               <div className="space-y-5">
@@ -1060,7 +1057,9 @@ export function AttendancePage({
                               </EntityHover>
                             </span>
                             <div className="mt-0.5 text-muted">
-                              Missed on <b>{prettyDate(missedSession.date)}</b> ({missedSession.studentMark}) ·{' '}
+                              Missed on <b>{prettyDate(missedSession.date)}</b>{' '}
+                              ({missedSession.studentMark || 'Unmarked'} · Teacher:{' '}
+                              {missedSession.teacherMark || 'Unmarked'}) ·{' '}
                               Teacher: <b>{missedSession.teacher || student.teacher || 'Unassigned'}</b>
                             </div>
                           </div>
@@ -1194,11 +1193,11 @@ export function AttendancePage({
 
         {/* STUDENT SUMMARY VIEW */}
         {view === 'Students' && (
-          <div className="overflow-x-auto">
+          <div className="overflow-hidden">
             <div className="border-b border-line bg-pale/50 px-4 py-2 text-[11px] text-muted">
               Click any student row to open their monthly attendance calendar (showing class days, disabled off-days, teacher details, and coverups).
             </div>
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                   <SortableTh label="Student" sortKey="name" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -1291,8 +1290,8 @@ export function AttendancePage({
         )}
         {/* TEACHER SUMMARY VIEW */}
         {view === 'Teachers' && (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+          <div className="overflow-hidden">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                   <SortableTh label="Teacher" sortKey="name" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />

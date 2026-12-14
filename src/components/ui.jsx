@@ -343,15 +343,28 @@ export function CopyChip({ value, label, className = '' }) {
   const [copied, setCopied] = useState(false);
   const text = String(value || '').trim();
   if (!text) return <span className="text-muted">—</span>;
-  const copy = (e) => {
+  const copy = async (e) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // clipboard unavailable — full value stays visible via title tooltip
+    }
   };
   return (
-    <span className={`inline-flex max-w-full items-center gap-1.5 ${className}`}>
-      <span className="truncate tabular-nums">{label || text}</span>
+    <span className={`inline-flex min-w-0 max-w-full items-center gap-1 ${className}`} title={label || text}>
+      <span className="min-w-0 flex-1 truncate tabular-nums">{label || text}</span>
       <button
         type="button"
         onClick={copy}

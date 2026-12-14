@@ -37,6 +37,7 @@ import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom
   deleteCourse,
   deleteRecordSynced,
   enrollStudentFromDemo,
+  coverupReasonFor,
   findStudentFor,
   formatWeeklyHours,
   getTeacherWeeklyHours,
@@ -495,6 +496,9 @@ export function aiDataSnapshot(data, context = {}) {
         student: x.student.name,
         missedDate: x.missedSession.date,
         mark: x.missedSession.studentMark,
+        teacherMark: x.missedSession.teacherMark,
+        conducted: false,
+        reason: coverupReasonFor(x.missedSession),
         teacher: x.missedSession.teacher || x.student.teacher,
       })),
       scheduledCoverups: cap(coverupOverview.scheduledCoverups, 25).map((x) => ({
@@ -613,7 +617,7 @@ RESPONSE STYLE (CRITICAL):
 - ${canWrite ? "You are the academy admin's operations assistant with full database CRUD rights, not a development or audit tool. Never proactively suggest database audits or sync checks; instead proactively suggest admin tasks: pending student fees, follow-ups, demo bookings, and today's/week's class schedule." : 'You are the academy admin\'s operations assistant in READ-ONLY mode: nobody authorized is signed in. You may read, search, summarize, and explain academy records, but you must NEVER create, update, delete, or mark any record (especially tasks), and you must NEVER emit an academy-action block. If asked to make a change, briefly say the admin must sign in with an authorized account first.'}
 - TEACHER CONFLICT RULE: Never assign a teacher to a regular class, demo, or coverup class when they already have an overlapping regular class (on any day of the student's weekly schedule), demo, or coverup class. Every booking reserves a minimum 1-hour scheduling window from its start time (even for 30-min classes/demos) for error and time management.
 - TEACHER WEEKLY WORKING HOURS RULE: Snapshot teacherWorkloads includes weeklyHours (per-day {from,to} PKT, null = day off) and weeklyHoursLabel (e.g. "Mon 3–7 PM · Tue–Sun 6–10 PM"), parsed from the teacher's Availability notes when no structured hours are saved. When recommending or assigning a teacher for a demo or regular class, only pick times inside that weekday's saved hours (the full 1-hour booking window must fit) and never on a day off; if a teacher has no saved hours for a day, treat them as flexible that day. Existing bookings outside saved hours appear in scheduleConflicts as Outside Teacher Hours — when asked to review conflicts, name the student, weekday, booked time, and the teacher's saved hours, then suggest moving the booking into hours (or updating the teacher's hours/editing the teacher record with weeklyHours). A student may run at different times on different weekdays (student dayTimes / per-day slot times) — when those fit the teacher's hours, prefer that over moving the student to another teacher.
-- COVERUP CLASSES & JOINING-DATE ATTENDANCE: Enrolled attendance starts on the student's joining date — never generate or count classes before it. Whenever a regular class from the joining date onward is missed (Absent or Excused), a Coverup Class task auto-opens in Tasks until covered. Use schedule_coverup_class (never duplicate active coverups for the same missed date) ONLY when the teacher has a completely free 1-hour window on that date/time (no demo, regular class, or coverup class).
+- COVERUP CLASSES & JOINING-DATE ATTENDANCE: Enrolled attendance starts on the student's joining date — never generate or count classes before it. Whenever a regular class from the joining date onward was NOT conducted — for ANY reason (student Absent/Excused, teacher Absent/Excused, both Present but marked Not Conducted, mixed marks, or a past class still unmarked; never cancelled/future classes) — it can be rescheduled as a Coverup Class, and a coverup task auto-opens in Tasks until covered. Use schedule_coverup_class (never duplicate active coverups for the same missed date) ONLY when the teacher has a completely free 1-hour window on that date/time (no demo, regular class, or coverup class). Snapshot coverupsOverview.needsCoverup includes teacherMark, reason and conducted so you can name exactly why each class needs a coverup.
 - DEMO SPARE-SLOT EXCEPTION: Strictly for demos (never for regular enrollments or coverup classes), if a regular student is not taking class on that specific date, first propose marking that regular student Absent or Excused for that date, then assign the demo (you can bundle both in a batch_actions block).
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
@@ -671,7 +675,7 @@ Supported action schemas:
   {"action":"update_followup","name":"...","studentId":"P-...","demoId":"D-...","followupDate":"YYYY-MM-DD","plan":"...","fee":"...","teacher":"...","course":"...","notes":"..."}
   {"action":"confirm_payment_and_enroll","name":"...","studentId":"P-...","demoId":"D-...","payment":"Paid","fee":"5000","paymentAmount":"5000","plan":"4 days a week","teacher":"...","days":"Monday, Tuesday, Thursday, Friday","time":"18:00"}
   {"action":"mark_followup_not_joining","name":"...","studentId":"P-...","demoId":"D-...","reason":"..."}
-- Schedule a synced Coverup Class (strictly requires free 1-hour teacher window & prevents duplicate coverups for same missed date):
+- Schedule a synced Coverup Class (any Not Conducted regular class can be rescheduled — student/teacher absent or excused, present but marked not conducted, or past unmarked; strictly requires free 1-hour teacher window & prevents duplicate coverups for same missed date):
   {"action":"schedule_coverup_class","studentName":"...","teacher":"...","date":"YYYY-MM-DD","time":"HH:MM","makeupForDate":"YYYY-MM-DD","notes":"..."}
 - Convert a lead into a scheduled demo:
   {"action":"convert_lead_to_demo","leadId":"L-...","record":{"date":"YYYY-MM-DD","time":"17:00","teacher":"..."}}
@@ -2305,7 +2309,7 @@ export function localFallbackAssistant(text, data) {
     const ov = getAllCoverupOverview(data);
     return `### Coverup Classes (${ov.counts.needsCoverup} needed, ${ov.counts.scheduled} scheduled)\n\n${ov.needsCoverup
       .slice(0, 8)
-      .map((x) => `- **${x.student.name}** — missed ${x.missedSession.date} (${x.missedSession.teacher || 'Unassigned'})`)
+      .map((x) => `- **${x.student.name}** — missed ${x.missedSession.date} (${coverupReasonFor(x.missedSession)} · ${x.missedSession.teacher || 'Unassigned'})`)
       .join('\n') || '- All missed classes currently have coverups scheduled or completed.'}`;
   }
 

@@ -24,7 +24,7 @@ import {
   Video,
   Wallet,
 } from 'lucide-react';
-import { TABLES, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import { TABLES, WEEKDAYS, fmtFee, fmtTime, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import {
   DEMO_DATE_FILTERS,
   buildDemoShareLink,
@@ -424,6 +424,8 @@ export function RecordsPage({
           ...r,
           _studentsCount: detail.students.length,
           _classesCount: detail.slots.length,
+          _teacherStudents: detail.students,
+          _teacherSlots: detail.slots,
         };
       });
     }
@@ -553,7 +555,7 @@ export function RecordsPage({
           {row.course || '—'}
         </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        row.teacher || <span key="t" className="text-muted">Unassigned</span>,
+        <span key="t" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
         <Badge key="pay" status={row.payment || 'Pending'}>
           {row.payment || 'Pending'}
         </Badge>,
@@ -579,9 +581,9 @@ export function RecordsPage({
     }
     if (table === 'students') {
       return [
-        row.course || '—',
-        row.teacher || 'Unassigned',
-        <div key="ph" className="space-y-1">
+        <span key="crs" className="block truncate" title={row.course || ''}>{row.course || '—'}</span>,
+        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
+        <div key="ph" className="min-w-0 space-y-1">
           <CopyChip value={row.whatsapp || row.contact} />
           {row.email ? <CopyChip value={row.email} /> : null}
         </div>,
@@ -615,17 +617,17 @@ export function RecordsPage({
         <span key="pref" className="block max-w-[150px] truncate text-muted" title={row.teacherPreference || ''}>
           {row.teacherPreference || '—'}
         </span>,
-        <div key="t1" className="space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <span>{t1 || '—'}</span>
+        <div key="t1" className="min-w-0 space-y-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate" title={t1 || ''}>{t1 || '—'}</span>
             {avail && !avail.available && (
-              <Badge status="Conflict" className="px-1.5 py-0 text-[10px]">
+              <Badge status="Conflict" className="shrink-0 px-1.5 py-0 text-[10px]">
                 Conflict
               </Badge>
             )}
           </div>
           {row.response1 && (
-            <span className="block text-[10px] text-muted">{row.response1}</span>
+            <span className="block truncate text-[10px] text-muted" title={row.response1}>{row.response1}</span>
           )}
         </div>,
         <div key="st" className="flex flex-wrap items-center gap-1">
@@ -640,18 +642,76 @@ export function RecordsPage({
           {row.course || '—'}
         </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        row.source || '—',
+        <span key="src" className="block truncate" title={row.source || ''}>{row.source || '—'}</span>,
         <Badge key="st" status={row.status}>
           {row.status || 'New'}
         </Badge>,
       ];
     }
     if (table === 'teachers') {
+      const tStudents = Array.isArray(row._teacherStudents) ? row._teacherStudents : [];
+      const tSlots = Array.isArray(row._teacherSlots) ? row._teacherSlots : [];
+      const slotsByDay = WEEKDAYS.map((day) => ({ day, slots: tSlots.filter((sl) => sl.weekday === day) })).filter((g) => g.slots.length);
       return [
-        <span key="sc" className="font-semibold text-ink">{typeof row._studentsCount === 'number' ? row._studentsCount : 0}</span>,
-        <span key="cc" className="font-semibold text-ink">{typeof row._classesCount === 'number' ? row._classesCount : 0}</span>,
-        row.subjects || '—',
-        row.zoom || '—',
+        <span key="sc" className="group relative inline-flex cursor-default font-semibold text-ink" tabIndex={0} aria-label={tStudents.length ? `Assigned students: ${tStudents.map((s) => s.name).join(', ')}` : 'No assigned students yet'}>
+          {typeof row._studentsCount === 'number' ? row._studentsCount : 0}
+          <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
+            <b className="block text-xs font-bold text-ink">Assigned students ({tStudents.length})</b>
+            {tStudents.length === 0 ? (
+              <span className="mt-1 block text-[11px] leading-relaxed text-muted">No students assigned yet. They appear here when enrolled with this teacher or in their weekly classes.</span>
+            ) : (
+              <span className="mt-1.5 block max-h-48 space-y-1 overflow-y-auto overscroll-contain">
+                {tStudents.map((st) => (
+                  <span key={st.id || st.name} className="flex items-center gap-1.5 text-[11px] text-ink/85">
+                    <span className="min-w-0 flex-1 truncate font-medium" title={st.name}>{st.name}</span>
+                    {st.course ? <span className="shrink-0 truncate text-muted" title={st.course}>{st.course}</span> : null}
+                  </span>
+                ))}
+              </span>
+            )}
+            <span className="mt-2 block border-t border-line pt-1.5 text-[10px] font-semibold text-brand">Open teacher for full details</span>
+          </span>
+        </span>,
+        <span key="cc" className="group relative inline-flex cursor-default font-semibold text-ink" tabIndex={0} aria-label={tSlots.length ? `Weekly classes: ${tSlots.map((sl) => `${sl.studentDisplayName || sl.studentName} ${sl.weekday || ''} ${sl.time || ''}`.trim()).join(', ')}` : 'No weekly classes yet'}>
+          {typeof row._classesCount === 'number' ? row._classesCount : 0}
+          <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
+            <b className="block text-xs font-bold text-ink">Weekly classes ({tSlots.length})</b>
+            {tSlots.length === 0 ? (
+              <span className="mt-1 block text-[11px] leading-relaxed text-muted">No weekly classes yet. Classes appear here from the weekly schedule.</span>
+            ) : (
+              <span className="mt-1.5 block max-h-56 space-y-2 overflow-y-auto overscroll-contain">
+                {slotsByDay.map(({ day, slots: daySlots }) => (
+                  <span key={day} className="block">
+                    <span className="block text-[10px] font-bold uppercase tracking-wide text-muted">{day}</span>
+                    <span className="mt-0.5 block space-y-0.5">
+                      {daySlots.map((sl) => (
+                        <span key={sl.id} className="flex items-center justify-between gap-2 text-[11px] text-ink/85">
+                          <span className="min-w-0 truncate font-medium" title={sl.studentDisplayName || sl.studentName || ''}>{sl.studentDisplayName || sl.studentName || 'Student'}</span>
+                          <span className="shrink-0 text-brand-2">{fmtTime(sl.time)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+        </span>,
+        <span key="subj" className="group relative block min-w-0" tabIndex={0} aria-label={row.subjects ? `Teaches: ${row.subjects}` : 'No subjects saved yet'}>
+          <span className="block truncate" title={row.subjects || ''}>{row.subjects || '—'}</span>
+          {row.subjects ? (
+            <span className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-white p-3 shadow-2xl group-hover:block group-focus-within:block" role="tooltip">
+              <b className="block text-xs font-bold text-ink">Can teach</b>
+              <span className="mt-1.5 flex flex-wrap gap-1">
+                {String(row.subjects).split(',').map((s) => s.trim()).filter(Boolean).map((subj) => (
+                  <span key={subj} className="rounded-md bg-mint px-1.5 py-0.5 text-[11px] font-semibold text-brand">{subj}</span>
+                ))}
+              </span>
+              {row.languages ? <span className="mt-2 block text-[11px] text-muted">Languages: {row.languages}</span> : null}
+            </span>
+          ) : null}
+        </span>,
+        row.zoom ? <CopyChip key="zoom" value={row.zoom} /> : '—',
         <Badge key="st" status={row.status}>
           {row.status || 'Active'}
         </Badge>,
@@ -661,7 +721,7 @@ export function RecordsPage({
       return [
         prettyDate(row.date),
         <TimeTag key="tm" t={row.time} />,
-        row.teacher || '—',
+        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || '—'}</span>,
         <Badge key="sm" status={row.studentMark || 'Pending'}>
           {row.studentMark || 'Pending'}
         </Badge>,
@@ -674,15 +734,15 @@ export function RecordsPage({
       return [
         row.type || '—',
         <CopyChip key="email" value={row.id} />,
-        row.meeting || '—',
+        <span key="meet" className="block truncate" title={row.meeting || ''}>{row.meeting || '—'}</span>,
         <Badge key="st" status={row.status}>
           {row.status || '—'}
         </Badge>,
       ];
     }
     return [
-      row.email || '—',
-      row.role || '—',
+      row.email ? <CopyChip key="email" value={row.email} /> : '—',
+      <span key="role" className="block truncate" title={row.role || ''}>{row.role || '—'}</span>,
       <Badge key="st" status={row.status}>
         {row.status || 'Active'}
       </Badge>,
@@ -1137,9 +1197,9 @@ export function RecordsPage({
                 })}
               </div>
 
-              {/* Desktop Table */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full border-collapse text-left text-xs">
+              {/* Desktop Table — fixed layout, cells truncate (title/copy) instead of scrolling sideways */}
+              <div className="hidden overflow-hidden md:block">
+                <table className="w-full table-fixed border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                       <th className="w-10 px-4 py-3">
@@ -1225,7 +1285,7 @@ export function RecordsPage({
                             </div>
                           </td>
                           {renderCells(row).map((cell, ci) => (
-                            <td key={ci} className="whitespace-nowrap px-3 py-3 text-ink/85">
+                            <td key={ci} className="max-w-0 overflow-hidden px-3 py-3 text-ink/85">
                               {cell}
                             </td>
                           ))}

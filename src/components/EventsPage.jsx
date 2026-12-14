@@ -883,8 +883,8 @@ export function EventsPage({
         {/* MONTH VIEW + DAY INSPECTOR */}
         {view === 'Month' && (
           <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
-            <div className="overflow-x-auto border-b border-line xl:border-b-0 xl:border-r">
-              <div className="min-w-[640px]">
+            <div className="overflow-hidden border-b border-line xl:border-b-0 xl:border-r">
+              <div className="min-w-0">
                 <div className="grid grid-cols-7 border-b border-line bg-pale/60 text-center text-[10px] font-bold uppercase tracking-wider text-muted">
                   {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
                     <div key={d} className="py-2">

@@ -387,8 +387,8 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
               </div>
             ))}
           </div>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full border-collapse text-left text-xs">
+          <div className="hidden overflow-hidden md:block">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                   <th className="px-4 py-3">Student</th>
@@ -406,9 +406,9 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
                     <td className="whitespace-nowrap px-3 py-3 text-ink/85">
                       {prettyDate(d.date)}{d.time ? <span className="block text-[11px] text-muted">{d.time} PKT</span> : null}
                     </td>
-                    <td className="px-3 py-3 text-ink/85">{d.course || '—'}</td>
-                    <td className="px-3 py-3 text-ink/85">{d.teacher || d.backup1 || 'Unassigned'}</td>
-                    <td className="px-3 py-3 text-ink/85">{d.whatsapp || d.contact || '—'}</td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.course || ''}>{d.course || '—'}</span></td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.teacher || d.backup1 || ''}>{d.teacher || d.backup1 || 'Unassigned'}</span></td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.whatsapp || d.contact || ''}>{d.whatsapp || d.contact || '—'}</span></td>
                     <td className="px-3 py-3">
                       <span className="inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
                       {d.enrollment === 'Enrolled' && (
