@@ -44,6 +44,7 @@ import {
   StatCard,
   TimeTag,
 } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 
 const FILTER_OPTIONS = [
   ['All', 'All'],
@@ -555,6 +556,7 @@ export function FollowUpsPage({
   onMarkNotJoining,
   onAddFollowUp,
   onNotify,
+  onOpenQuickView,
   askPrompt,
 }) {
   const { canEdit } = usePermissions();
@@ -741,7 +743,17 @@ export function FollowUpsPage({
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <b className="font-display text-base font-bold text-ink">{item.name}</b>
+                      <b className="font-display text-base font-bold text-ink">
+                        {item.bucket === 'reschedule' || item.demoId ? (
+                          <EntityHover kind="demo" name={item.name} demoId={item.demoId} data={data} onOpen={onOpenQuickView}>
+                            {item.name}
+                          </EntityHover>
+                        ) : (
+                          <EntityHover kind="student" name={item.name} studentId={item.studentId} data={data} onOpen={onOpenQuickView}>
+                            {item.name}
+                          </EntityHover>
+                        )}
+                      </b>
                       <Badge status={item.categoryLabel}>{item.categoryLabel}</Badge>
                       {item.bucket === 'committed' && (
                         <Badge status="Committed">Demo Done · Committed</Badge>
@@ -775,7 +787,16 @@ export function FollowUpsPage({
                         </b>
                       </span>
                       <span>
-                        Teacher: <b className="font-semibold text-ink">{item.teacher || 'Unassigned'}</b>
+                        Teacher:{' '}
+                        <b className="font-semibold text-ink">
+                          {item.teacher ? (
+                            <EntityHover kind="teacher" name={item.teacher} data={data} onOpen={onOpenQuickView}>
+                              {item.teacher}
+                            </EntityHover>
+                          ) : (
+                            'Unassigned'
+                          )}
+                        </b>
                       </span>
                       {item.demoDate && (
                         <span>

@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit3,
   ExternalLink,
   FileUp,
   FlaskConical,
   GraduationCap,
   GraduationCap as StudentIcon,
+  Link2,
   MoreHorizontal,
   PhoneCall,
   Plus,
@@ -22,10 +25,18 @@ import {
   Wallet,
 } from 'lucide-react';
 import { TABLES, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import {
+  DEMO_DATE_FILTERS,
+  buildDemoShareLink,
+  countDemosByDateFilter,
+  demoMatchesDateFilter,
+  demoMatchesStatusFilter,
+} from '../lib/demoFilters.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
 import { checkTeacherAvailability, getFollowUpPipeline, getTeacherStudentsAndClasses } from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { RecordDetail } from './RecordDetail.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import {
   Badge,
   Button,
@@ -39,6 +50,31 @@ import {
 } from './ui.jsx';
 
 const PAGE_SIZE = 25;
+
+async function copyTextToClipboard(text) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the textarea fallback below.
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function getTableSortConfig(table) {
   switch (table) {
@@ -96,10 +132,10 @@ function getTableSortConfig(table) {
         primarySortKey: 'name',
         columns: [
           { key: 'dateTime', label: 'DATE & TIME', sortKey: 'dateTime', defaultDir: 'desc' },
+          { key: 'course', label: 'COURSE', sortKey: 'course' },
           { key: 'phone', label: 'PHONE / WHATSAPP', sortKey: 'phone' },
           { key: 'preference', label: 'PREFERENCE', sortKey: 'preference' },
           { key: 'teacher1', label: 'TEACHER 1 / RESPONSE', sortKey: 'teacher1' },
-          { key: 'teacher2', label: 'TEACHER 2', sortKey: 'teacher2' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
@@ -112,10 +148,10 @@ function getTableSortConfig(table) {
             tieBreakers: [{ type: 'time', getValue: (r) => r.time }],
           },
           { key: 'name', label: 'Student Name', type: 'text', getValue: (r) => r.name || r.id },
+          { key: 'course', label: 'Course', type: 'text', getValue: (r) => r.course },
           { key: 'phone', label: 'Phone', type: 'text', getValue: (r) => r.whatsapp || r.contact },
           { key: 'preference', label: 'Preference', type: 'text', getValue: (r) => r.teacherPreference },
           { key: 'teacher1', label: 'Teacher 1', type: 'text', getValue: (r) => r.backup1 || r.teacher },
-          { key: 'teacher2', label: 'Teacher 2', type: 'text', getValue: (r) => r.backup2 },
           { key: 'status', label: 'Status', type: 'text', getValue: (r) => r.status || 'Scheduled' },
           { key: 'id', label: 'ID', type: 'text', getValue: (r) => r.id },
         ],
@@ -252,11 +288,15 @@ export function RecordsPage({
   onBulkUpdate,
   go,
   askPrompt,
+  demoDateFilter = '',
+  onDemoDateFilterChange,
+  readOnly = false,
+  onNotify,
 }) {
   const cfg = TABLES[table];
   const { canEdit, canManageStaff, can, canEditTable } = usePermissions();
-  const canModifyTable = table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit);
-  const canDeleteInTable = table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit);
+  const canModifyTable = !readOnly && (table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit));
+  const canDeleteInTable = !readOnly && (table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit));
   const canManageBackups = can ? can('manageBackups') : canEdit;
   const Icon = cfg.icon;
   const sortCfg = useMemo(() => getTableSortConfig(table), [table]);
@@ -265,6 +305,13 @@ export function RecordsPage({
   const [sort, setSort] = useState(() => getTableSortConfig(table).defaultSort);
   const [pageIndex, setPageIndex] = useState(1);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [internalDemoDateFilter, setInternalDemoDateFilter] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const activeDemoDateFilter = onDemoDateFilterChange ? demoDateFilter : internalDemoDateFilter;
+  const setActiveDemoDateFilter = (value) => {
+    if (onDemoDateFilterChange) onDemoDateFilterChange(value);
+    else setInternalDemoDateFilter(value);
+  };
 
   useEffect(() => {
     setSecondaryFilter('All');
@@ -276,7 +323,7 @@ export function RecordsPage({
 
   useEffect(() => {
     setPageIndex(1);
-  }, [query, filter, secondaryFilter, courseFilter, sort.key, sort.dir]);
+  }, [query, filter, activeDemoDateFilter, secondaryFilter, courseFilter, sort.key, sort.dir]);
 
   const filters = useMemo(
     () => [
@@ -331,6 +378,11 @@ export function RecordsPage({
     return list.length ? ['All', ...list] : [];
   }, [table, rows]);
 
+  const demoDateCounts = useMemo(
+    () => (table === 'demos' ? countDemosByDateFilter(rows, filter) : null),
+    [table, rows, filter]
+  );
+
   const visible = useMemo(() => {
     let safeRows = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
     if (table === 'teachers' && data) {
@@ -361,20 +413,12 @@ export function RecordsPage({
           return String(r.rosterStatus || '').toLowerCase() === filter.toLowerCase();
         }
         if (table === 'demos') {
-          const cat =
-            r.viewCategory ||
-            (r.status === 'Cancelled'
-              ? 'Cancelled'
-              : r.enrollment === 'Enrolled'
-                ? 'Enrolled'
-                : r.status === 'Scheduled'
-                  ? 'Pending'
-                  : 'Past');
-          return cat.toLowerCase() === filter.toLowerCase();
+          return demoMatchesStatusFilter(r, filter);
         }
         const st = String(r.status || r.outcome || r.studentMark || '').toLowerCase();
         return st === filter.toLowerCase() || st.includes(filter.toLowerCase());
       })
+      .filter((r) => table !== 'demos' || demoMatchesDateFilter(r, activeDemoDateFilter))
       .filter((r) => {
         if (secondaryFilter === 'All') return true;
         if (table === 'students' || table === 'intake') {
@@ -389,7 +433,7 @@ export function RecordsPage({
       });
 
     return sortItems(filtered, sort, sortCfg.options);
-  }, [rows, data, query, filter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
+  }, [rows, data, query, filter, activeDemoDateFilter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
 
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const safePage = Math.min(pageIndex, totalPages);
@@ -431,6 +475,24 @@ export function RecordsPage({
 
   const handleHeaderSort = (key, defaultDir = 'asc') => {
     setSort((prev) => toggleSortState(prev, key, defaultDir));
+  };
+
+  const copyCurrentDemoLink = async () => {
+    const url = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter: filter,
+      dateFilter: activeDemoDateFilter,
+      query,
+    });
+    const ok = await copyTextToClipboard(url);
+    setCopiedLink(ok);
+    if (ok) {
+      onNotify?.('Demo link copied — it opens with the same filters and works without sign-in (view only).');
+    } else {
+      onNotify?.(`Copy this demo link: ${url}`);
+    }
+    window.setTimeout(() => setCopiedLink(false), 1800);
   };
 
   const renderCells = (row) => {
@@ -498,6 +560,9 @@ export function RecordsPage({
           <div className="font-medium text-ink">{prettyDate(row.date)}</div>
           <TimeTag t={row.time} compact />
         </div>,
+        <span key="crs" className="block max-w-[180px] truncate font-medium text-ink" title={row.course || ''}>
+          {row.course || '—'}
+        </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
         <span key="pref" className="block max-w-[150px] truncate text-muted" title={row.teacherPreference || ''}>
           {row.teacherPreference || '—'}
@@ -515,7 +580,6 @@ export function RecordsPage({
             <span className="block text-[10px] text-muted">{row.response1}</span>
           )}
         </div>,
-        row.backup2 || '—',
         <div key="st" className="flex flex-wrap items-center gap-1">
           <Badge status={row.status}>{row.status || 'Scheduled'}</Badge>
           {row.enrollment === 'Enrolled' && <Badge status="Enrolled">Enrolled</Badge>}
@@ -598,17 +662,19 @@ export function RecordsPage({
         }
         action={
           <>
-            <Button
-              variant="soft"
-              onClick={() =>
-                askPrompt(
-                  `Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`
-                )
-              }
-            >
-              <Sparkles size={14} /> Ask Assistant
-            </Button>
-            {table !== 'users' && (
+            {!readOnly && (
+              <Button
+                variant="soft"
+                onClick={() =>
+                  askPrompt(
+                    `Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`
+                  )
+                }
+              >
+                <Sparkles size={14} /> Ask Assistant
+              </Button>
+            )}
+            {table !== 'users' && !readOnly && (
               <>
                 <Button variant="secondary" onClick={() => exportTable(table)}>
                   <ArrowDownToLine size={14} /> Export
@@ -619,6 +685,16 @@ export function RecordsPage({
                   </Button>
                 )}
               </>
+            )}
+            {table === 'demos' && (
+              <Button
+                variant="secondary"
+                title="Copy a link that opens these demos with the same filters — no sign-in needed to view"
+                onClick={() => { void copyCurrentDemoLink(); }}
+              >
+                {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+                {copiedLink ? 'Link copied' : 'Copy Demo Link'}
+              </Button>
             )}
             {canModifyTable && (
               <Button
@@ -693,11 +769,7 @@ export function RecordsPage({
         </div>
       )}
 
-      <div
-        className={`grid items-start gap-4 ${
-          selectedRow ? 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px]' : 'grid-cols-1'
-        }`}
-      >
+      <div className="grid grid-cols-1 items-start gap-4">
         <Card className="min-w-0 overflow-hidden">
           {/* Filter + Search Bar */}
           <div className="flex flex-col gap-3 border-b border-line px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
@@ -771,6 +843,48 @@ export function RecordsPage({
               </div>
             </div>
           </div>
+
+          {table === 'demos' && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 border-b border-line bg-pale/60 px-4 py-2.5"
+              aria-label="Filter demos by date"
+            >
+              <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+              <button
+                type="button"
+                onClick={() => setActiveDemoDateFilter('')}
+                aria-pressed={!activeDemoDateFilter}
+                className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  !activeDemoDateFilter
+                    ? 'bg-brand text-white shadow-xs'
+                    : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                }`}
+              >
+                All dates ({demoDateCounts?.All ?? 0})
+              </button>
+              {DEMO_DATE_FILTERS.map((f) => {
+                const active = activeDemoDateFilter === f.value;
+                return (
+                  <button
+                    key={f.value}
+                    type="button"
+                    onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
+                    aria-pressed={active}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-brand text-white shadow-xs'
+                        : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                    }`}
+                  >
+                    {f.label} ({demoDateCounts?.[f.value] ?? 0})
+                  </button>
+                );
+              })}
+              <span className="ml-auto hidden text-[11px] text-muted sm:inline">
+                The copied link opens with this view — no sign-in needed.
+              </span>
+            </div>
+          )}
 
           {/* Bulk Action Bar */}
           {selectedIds.length > 0 && (
@@ -884,7 +998,9 @@ export function RecordsPage({
               icon={Icon}
               title={`No ${cfg.title.toLowerCase()} found`}
               sub={
-                rows.length
+                table === 'demos' && activeDemoDateFilter
+                  ? `No ${activeDemoDateFilter.toLowerCase()} demos match your filters.`
+                  : rows.length
                   ? 'Try adjusting your search or filters.'
                   : 'Add your first item or import a spreadsheet.'
               }
@@ -911,8 +1027,8 @@ export function RecordsPage({
                   return (
                     <div
                       key={row.id}
-                      onClick={() => setSelected(row)}
-                      className={`cursor-pointer space-y-2 p-4 transition ${
+                      onClick={() => { if (!readOnly) setSelected(row); }}
+                      className={`${readOnly ? 'cursor-default' : 'cursor-pointer'} space-y-2 p-4 transition ${
                         active ? 'bg-mint/40' : 'hover:bg-pale/60'
                       }`}
                     >
@@ -922,8 +1038,18 @@ export function RecordsPage({
                             {String(name)[0]?.toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <b className="block truncate text-sm font-bold text-ink">{name}</b>
-                            {table !== 'teachers' && <small className="text-[11px] text-muted">{row.id}</small>}
+                            <b className="block truncate text-sm font-bold text-ink">
+                              {['students', 'demos', 'teachers'].includes(table) ? (
+                                <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
+                                  {name}
+                                </EntityHover>
+                              ) : (
+                                name
+                              )}
+                            </b>
+                            {table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? (
+                              <small className="block text-[11px] font-semibold text-gold">Needs check</small>
+                            ) : null}
                             {table === 'teachers' && (
                               <small className="text-[11px] text-muted">
                                 {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
@@ -964,6 +1090,7 @@ export function RecordsPage({
                           type="checkbox"
                           checked={allOnPageSelected}
                           onChange={toggleAllOnPage}
+                          disabled={readOnly}
                           className="size-3.5 accent-brand"
                         />
                       </th>
@@ -999,8 +1126,8 @@ export function RecordsPage({
                       return (
                         <tr
                           key={row.id}
-                          onClick={() => setSelected(row)}
-                          className={`cursor-pointer transition ${
+                          onClick={() => { if (!readOnly) setSelected(row); }}
+                          className={`${readOnly ? 'cursor-default' : 'cursor-pointer'} transition ${
                             active ? 'bg-mint/45' : 'hover:bg-pale/60'
                           }`}
                         >
@@ -1009,6 +1136,7 @@ export function RecordsPage({
                               type="checkbox"
                               checked={selectedIds.includes(row.id)}
                               onChange={() => toggleOne(row.id)}
+                              disabled={readOnly}
                               className="size-3.5 accent-brand"
                             />
                           </td>
@@ -1019,19 +1147,23 @@ export function RecordsPage({
                               </div>
                               <div className="min-w-0">
                                 <b className="block max-w-[165px] truncate font-semibold text-ink">
-                                  {name}
+                                  {['students', 'demos', 'teachers'].includes(table) ? (
+                                    <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
+                                      <span className="block truncate">{name}</span>
+                                    </EntityHover>
+                                  ) : (
+                                    name
+                                  )}
                                 </b>
                                 {table === 'teachers' ? (
                                   <small className="block text-[10px] text-muted">
                                     {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
                                   </small>
-                                ) : (
-                                <small className="block text-[10px] text-muted">
-                                  {row.id}
-                                  {row.roll ? ` · ${row.roll}` : ''}
-                                  {table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? ' · Needs check' : ''}
-                                </small>
-                                )}
+                                ) : table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? (
+                                  <small className="block text-[10px] font-semibold text-gold">Needs check</small>
+                                ) : table === 'demos' && row.age ? (
+                                  <small className="block text-[10px] text-muted">{String(row.age).trim()} years old</small>
+                                ) : null}
                               </div>
                             </div>
                           </td>
@@ -1121,14 +1253,16 @@ export function RecordsPage({
                                   <Edit3 size={12} />
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => setSelected(row)}
-                                className="grid size-7 place-items-center rounded-lg border-0 bg-transparent text-muted hover:bg-pale hover:text-ink"
-                                aria-label="View details"
-                              >
-                                <MoreHorizontal size={16} />
-                              </button>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelected(row)}
+                                  className="grid size-7 place-items-center rounded-lg border-0 bg-transparent text-muted hover:bg-pale hover:text-ink"
+                                  aria-label="View details"
+                                >
+                                  <MoreHorizontal size={16} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

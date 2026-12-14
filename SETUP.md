@@ -106,6 +106,24 @@ Note: `VITE_*` values are **build-time** variables for the frontend bundle, wher
 5. Only an active **Admin** in `academy_members` can invite users from **User management**.
 6. Each invited person accepts the Supabase email and sets a password.
 
+## 9a. View-only demo links (no sign-in)
+
+On **Demos**, instant **Today / Tomorrow / Upcoming** filters sit beside the existing Pending/Past/Enrolled/Cancelled tabs, and **Copy Demo Link** copies a link such as `https://YOUR-DOMAIN/#demos?when=today` (status and search filters travel in the link too). Opening that link while signed out shows **only those demos, view-only** — no login, no editing, and no other academy sections — and it always shows the *same-day* list, because `today`/`tomorrow` are resolved in Pakistan time when the link opens.
+
+How it works:
+
+1. The link opens the normal app with `#demos?when=today|tomorrow|upcoming`, briefly enters the existing **Preview** (view-only) mode, and fetches `GET /api/demo-view`.
+2. `/api/demo-view` runs **server-side** (Cloudflare Pages Function in production, Vite dev proxy locally). It reads `academy_state` with the **service-role key** and returns only a small demo-only list — student name, date/time, course, teacher, phone/WhatsApp, and status. Fees, payments, notes, emails, and every other section are never sent to a signed-out browser.
+3. Row Level Security therefore stays **signed-in staff only**. Nothing changes in your database for the recommended setup.
+
+One-time setup:
+
+1. In Cloudflare Pages → **Settings → Variables and Secrets**, make sure `SUPABASE_SERVICE_ROLE_KEY` is set (Secret). It is already listed for team invitations in section 9 above — the demo links reuse the same secret. Redeploy after adding/changing it.
+2. Locally, put the same value in `.env.local` as `SUPABASE_SERVICE_ROLE_KEY=...` and restart `npm run dev`.
+3. Test: sign out (or use a private/incognito window), open a copied `#demos?when=today` link, and confirm today's demos appear with the **View only** heading and a **Sign in** button.
+
+> **Optional fallback — not recommended:** if you cannot set the service-role key, `supabase/demo-view-policy.sql` adds an `anon` read policy so the endpoint can fall back to the public anon key. That makes the **entire** `academy_state` payload readable by anyone holding the public anon key (not just demos), even though `/api/demo-view` itself only returns demo fields. Prefer the service-role setup above.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -114,6 +132,7 @@ Note: `VITE_*` values are **build-time** variables for the frontend bundle, wher
 | "Invalid API key" on sign in | Wrong anon key or extra spaces/quotes in `.env.local`. |
 | `new row violates row-level security policy` | `schema.sql` policies not applied; re-run section 2. |
 | No login screen | Both `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` must be set. |
+| View-only demo link shows "not available yet" | `SUPABASE_SERVICE_ROLE_KEY` missing on Cloudflare Pages (or in `.env.local` locally). Add it as a Secret and redeploy. See section 9a. |
 | Invite returns 503 | Cloudflare secrets missing; this endpoint does not work in local dev. |
 | Invite returns 403 | Signed-in user is not an active Admin in `academy_members`. |
 | Cloudflare: "Variables cannot be added to a Worker that only has static assets" | Expected for a static site. Set `VITE_*` values as build variables (or in `.env.local`) and redeploy; nothing needs to be added at runtime. |
@@ -124,6 +143,7 @@ Note: `VITE_*` values are **build-time** variables for the frontend bundle, wher
 - Every `VITE_*` value is embedded in the browser bundle. Only public keys belong there.
 - The `service_role` key bypasses RLS — keep it only in Cloudflare secrets (`SUPABASE_SERVICE_ROLE_KEY`).
 - The ZenMux API key runs server-side via `functions/api/ai.js` when set as `ZENMUX_API_KEY` in Cloudflare Pages secrets (never use `VITE_ZENMUX_API_KEY` in production).
+- Signed-out demo links (`/api/demo-view`) expose only demo scheduling fields (name, date/time, course, teacher, phone/WhatsApp, status) — never fees, payments, notes, or emails — and never grant edit access. Anyone with such a link can view that demo list, so share links only with intended viewers.
 
 ## 10. Imported academy data
 

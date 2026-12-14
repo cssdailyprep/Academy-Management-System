@@ -17,7 +17,6 @@ import {
   UserCheck,
   Video,
   Wallet,
-  X,
 } from 'lucide-react';
 import { TABLES, WEEKDAYS, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import { buildDemoShareContent } from '../lib/demoShare.js';
@@ -30,7 +29,8 @@ import {
   getTeacherSummary,
   isPaymentConfirmed,
 } from '../lib/syncEngine.js';
-import { Badge, Button, CopyChip, SlideOverDrawer, TimeTag } from './ui.jsx';
+import { Badge, Button, CopyChip, ModalShell, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions, canRemoveMember } from '../lib/permissions.js';
 
 export function RecordDetail({
@@ -171,27 +171,9 @@ export function RecordDetail({
   const matchedDemoStudent = table === 'demos' ? findStudent(row.name) : null;
 
   const content = (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-white">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-        <span className="text-[11px] font-bold uppercase tracking-widest text-muted">
-          Details
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="grid size-8 place-items-center rounded-lg border-0 bg-transparent text-muted transition hover:bg-pale hover:text-ink"
-          aria-label="Close details"
-        >
-          <X size={17} />
-        </button>
-      </div>
-
-      {/* Scrollable Body */}
-      <div
-        ref={bodyScrollRef}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 pb-8"
-      >
+    <div className="flex min-h-0 flex-col">
+      {/* Scrollable Body (ModalShell owns the scroll region) */}
+      <div ref={bodyScrollRef} className="min-h-0 pb-2">
         {/* Identity */}
         <div className="text-center">
           <div className="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-mint text-lg font-bold text-brand">
@@ -721,7 +703,11 @@ export function RecordDetail({
                               {String(st.name || '?')[0]?.toUpperCase()}
                             </span>
                             <span className="min-w-0">
-                              <b className="block truncate text-xs font-semibold text-ink">{st.name}</b>
+                              <b className="block truncate text-xs font-semibold text-ink">
+                                <EntityHover kind="student" name={st.name} studentId={st.id} data={data} onOpen={openStudent}>
+                                  {st.name}
+                                </EntityHover>
+                              </b>
                               <small className="block truncate text-[11px] text-muted">
                                 {[st.course, st.plan, `${stSlots.length} weekly class${stSlots.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · ')}
                               </small>
@@ -779,14 +765,11 @@ export function RecordDetail({
                       <div key={sl.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           {go ? (
-                            <button
-                              type="button"
-                              onClick={() => openStudent(sl.student?.id || sl.studentId || sl.studentName)}
-                              className="min-w-0 truncate text-left font-semibold text-brand-2 hover:text-brand hover:underline"
-                              title="Open student details"
-                            >
-                              {sl.studentDisplayName}
-                            </button>
+                            <span className="min-w-0 truncate font-semibold text-ink">
+                              <EntityHover kind="student" name={sl.studentDisplayName} studentId={sl.student?.id || sl.studentId} data={data} onOpen={openStudent}>
+                                {sl.studentDisplayName}
+                              </EntityHover>
+                            </span>
                           ) : (
                             <b className="min-w-0 truncate font-semibold text-ink">{sl.studentDisplayName}</b>
                           )}
@@ -824,7 +807,11 @@ export function RecordDetail({
                   teacherDemos.map((dm) => (
                     <div key={dm.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <b className="min-w-0 truncate font-semibold text-ink">{dm.name || 'Demo student'}</b>
+                        <b className="min-w-0 truncate font-semibold text-ink">
+                          <EntityHover kind="demo" name={dm.name} demoId={dm.id} data={data} onOpen={(rec) => go && go('Demos', { selected: rec })}>
+                            {dm.name || 'Demo student'}
+                          </EntityHover>
+                        </b>
                         <Badge status={dm.status} className="px-1.5 py-0 text-[10px]">{dm.status || 'Scheduled'}</Badge>
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted">
@@ -889,32 +876,26 @@ export function RecordDetail({
                       <ExternalLink size={11} className="shrink-0" />
                     </button>
                   ) : ['teacher', 'backup1', 'backup2', 'backup3'].includes(key) && table !== 'teachers' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openTeacher(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="teacher" name={row[key]} data={data} onOpen={openTeacher}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : ['student', 'studentName'].includes(key) && table !== 'students' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openStudent(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="student" name={row[key]} data={data} onOpen={openStudent}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : key === 'relatedTo' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openRelatedPerson(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="student" name={row[key]} data={data} onOpen={openRelatedPerson}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : key === 'zoom' && table !== 'zoom' && go ? (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
@@ -1146,16 +1127,14 @@ export function RecordDetail({
   );
 
   return (
-    <>
-      {/* Desktop Sticky Sidebar Panel */}
-      <aside className="sticky top-20 hidden h-[calc(100dvh-156px)] min-h-[320px] flex-col overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.05)] xl:flex">
-        {content}
-      </aside>
-
-      {/* Mobile / Tablet Slide-Over Drawer */}
-      <SlideOverDrawer open onClose={onClose} breakpointClass="xl:hidden" lockOnlyBelowXl>
-        {content}
-      </SlideOverDrawer>
-    </>
+    <ModalShell
+      eyebrow="Details"
+      title={displayName}
+      sub={`${cfg.singular}${row.status ? ` · ${row.status}` : ''}`}
+      onClose={onClose}
+      maxWidth="max-w-[640px]"
+    >
+      {content}
+    </ModalShell>
   );
 }

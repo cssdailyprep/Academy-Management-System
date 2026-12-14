@@ -33,6 +33,7 @@ import { sortItems } from '../lib/sorting.js';
 import { checkTeacherAvailability, getCalendarEvents, getDayActivity } from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, SlideOverDrawer, SortControl, StatCard, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 
 const TODAY_EVENT_SORTS = [
   { key: 'time', label: 'Time', type: 'time', getValue: (it) => (it.allDay ? '' : it.time) },
@@ -113,6 +114,7 @@ export function EventsPage({
   go,
   onSaveEvent,
   onDeleteEvent,
+  onOpenQuickView,
   askPrompt,
 }) {
   const { canEdit } = usePermissions();
@@ -407,7 +409,11 @@ export function EventsPage({
               <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">
                 Teacher / Host
               </span>
-              <b className="mt-0.5 block text-xs text-ink">{liveInspect.teacher}</b>
+              <b className="mt-0.5 block text-xs text-ink">
+                <EntityHover kind="teacher" name={liveInspect.teacher} data={data} onOpen={onOpenQuickView}>
+                  {liveInspect.teacher}
+                </EntityHover>
+              </b>
             </div>
           )}
           {liveInspect.student && (
@@ -415,7 +421,11 @@ export function EventsPage({
               <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">
                 Student / Lead
               </span>
-              <b className="mt-0.5 block text-xs text-ink">{liveInspect.student}</b>
+              <b className="mt-0.5 block text-xs text-ink">
+                <EntityHover kind={liveInspect.layer === 'demos' ? 'demo' : 'student'} name={liveInspect.student} data={data} onOpen={onOpenQuickView}>
+                  {liveInspect.student}
+                </EntityHover>
+              </b>
             </div>
           )}
           {liveInspect.raw?.attendees && (
@@ -1090,8 +1100,10 @@ export function EventsPage({
                             {it.title}
                           </b>
                           {it.teacher && (
-                            <span className="block truncate text-[10px] text-muted">
-                              {it.teacher}
+                            <span className="block truncate text-[10px] text-muted" onClick={(e) => e.stopPropagation()}>
+                              <EntityHover kind="teacher" name={it.teacher} data={data} onOpen={onOpenQuickView}>
+                                {it.teacher}
+                              </EntityHover>
                             </span>
                           )}
                         </button>
@@ -1150,7 +1162,13 @@ export function EventsPage({
                               <span>
                                 {it.allDay ? 'All day' : <TimeTag t={it.time} compact />}
                               </span>
-                              {it.teacher && <span>{it.teacher}</span>}
+                              {it.teacher && (
+                                <span onClick={(e) => e.stopPropagation()}>
+                                  <EntityHover kind="teacher" name={it.teacher} data={data} onOpen={onOpenQuickView}>
+                                    {it.teacher}
+                                  </EntityHover>
+                                </span>
+                              )}
                               {it.subtitle && <span className="truncate">{it.subtitle}</span>}
                             </div>
                           </div>

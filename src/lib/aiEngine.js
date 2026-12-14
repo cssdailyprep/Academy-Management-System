@@ -6,8 +6,17 @@ import {
   TABLES,
   fmtTime,
   normalize,
+  shiftDate,
   todayISO,
 } from './constants.js';
+import {
+  DEMO_DATE_FILTERS,
+  buildDemoShareLink,
+  countDemosByDateFilter,
+  demoMatchesDateFilter,
+  demoMatchesStatusFilter,
+  normalizeDemoDateFilter,
+} from './demoFilters.js';
 import { getCourseMetricsMap, getMergedCourseCatalog } from './courses.js';
 import { ROLE_HELP, summarizePermissions } from './permissions.js';
 import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom.js';
@@ -254,6 +263,8 @@ export function aiDataSnapshot(data, context = {}) {
       activeTeachers: (data.teachers || []).filter((t) => t.status === 'Active').length,
       todayClasses: todayList.length,
       todayDemos: (data.demos || []).filter((d) => d.date === today && d.status !== 'Cancelled').length,
+      tomorrowDemos: (data.demos || []).filter((d) => d.date === shiftDate(today, 1) && d.status !== 'Cancelled').length,
+      upcomingDemos: (data.demos || []).filter((d) => d.date && d.date > today && d.status !== 'Cancelled').length,
       pendingAttendance: pending.length,
       overdueAttendance: overdue.length,
       activeSlots: (data.slots || []).filter((s) => s.status === 'Active').length,
@@ -270,9 +281,10 @@ export function aiDataSnapshot(data, context = {}) {
       pendingCoverupsCount: coverupOverview.counts.needsCoverup,
       scheduledCoverupsCount: coverupOverview.counts.scheduled,
     },
-    students: cap(data.students, 100).map(({ id, name, course, teacher, joined, status, plan, days, time, payment, paymentAmount, paymentDate, fee, email, contact, whatsapp, followup, zoom, roll, relatedTo, relationType, studyTogether }) => ({
+    students: cap(data.students, 100).map(({ id, name, age, course, teacher, joined, status, plan, days, time, payment, paymentAmount, paymentDate, fee, email, contact, whatsapp, followup, zoom, roll, relatedTo, relationType, studyTogether }) => ({
       id,
       name,
+      age,
       course,
       teacher,
       joined,
@@ -347,13 +359,18 @@ export function aiDataSnapshot(data, context = {}) {
       bookingCheck,
       notes,
     })),
-    demos: cap(data.demos, 70).map(({ id, name, date, time, course, teacher, status, enrollment, payment, paymentAmount, fee, plan, days, contact, whatsapp, followup, relatedTo, relationType, studyTogether, notes }) => ({
+    demos: cap(data.demos, 70).map(({ id, name, age, date, time, course, teacher, backup1, backup2, backup3, teacherPreference, status, enrollment, payment, paymentAmount, fee, plan, days, contact, whatsapp, followup, relatedTo, relationType, studyTogether, notes }) => ({
       id,
       name,
+      age,
       date,
       time,
       course,
       teacher,
+      backup1,
+      backup2,
+      backup3,
+      teacherPreference,
       status,
       enrollment,
       payment,
@@ -369,6 +386,13 @@ export function aiDataSnapshot(data, context = {}) {
       studyTogether: Boolean(studyTogether),
       notes,
     })),
+    demoDateFilters: DEMO_DATE_FILTERS.map((f) => f.value),
+    demoDateFilterCounts: countDemosByDateFilter(data.demos || [], 'All', today),
+    demoViews: {
+      today: (data.demos || []).filter((d) => demoMatchesDateFilter(d, 'Today', today)).slice(0, 40).map(({ id, name, date, time, course, teacher, status }) => ({ id, name, date, time, course, teacher, status })),
+      tomorrow: (data.demos || []).filter((d) => demoMatchesDateFilter(d, 'Tomorrow', today)).slice(0, 40).map(({ id, name, date, time, course, teacher, status }) => ({ id, name, date, time, course, teacher, status })),
+      upcoming: (data.demos || []).filter((d) => demoMatchesDateFilter(d, 'Upcoming', today)).slice(0, 40).map(({ id, name, date, time, course, teacher, status }) => ({ id, name, date, time, course, teacher, status })),
+    },
     leads: cap(data.leads, 70).map(({ id, name, course, source, status, teacher, contact, whatsapp, email, created, demoId, notes }) => ({
       id,
       name,
@@ -568,11 +592,13 @@ RESPONSE STYLE (CRITICAL):
 - DEMO SPARE-SLOT EXCEPTION: Strictly for demos (never for regular enrollments or coverup classes), if a regular student is not taking class on that specific date, first propose marking that regular student Absent or Excused for that date, then assign the demo (you can bundle both in a batch_actions block).
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
+- DEMO DATE FILTERS & VIEW-ONLY LINKS: The Demos page has instant Today (demo date = today PKT), Tomorrow (demo date = tomorrow PKT), and Upcoming (demo date after today) filters - answer from snapshot demoViews/demoDateFilterCounts and always name the students. When the admin asks for a copyable/demo view link for today, tomorrow, or upcoming demos, use the share_demo_view action below: it copies a link that opens the Demos page with the same status/date/search filters and works signed-out in view-only mode (no login needed, nothing editable). Never invent a demo link in prose; if the action cannot run the browser will say so clearly.
 - FOLLOW-UPS & PAYMENT GATE RULE: Committed or post-demo students who have NOT paid yet (payment not Paid or Free) must NEVER be placed into active Enrolled Students (so missing teacher/timing/timetable tasks are not created for unpaid leads). Keep them in Follow-ups (status "Follow-up") until payment is confirmed as Paid or Free, then promote via confirm_payment_and_enroll.
 - PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
 - COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
 - FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads, slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
 - TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked kin bachon ko teacher parha raha hai / teacher's students / teacher's classes, answer from that synced list and always name students properly. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
+- HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
 - ZOOM MEETINGS, LINKS & AUTO ATTENDANCE: Use create_zoom_meeting to create a real Zoom meeting for a demo or class; when the admin also asks to inform people, set sendLinks:true (or use send_zoom_links for an existing meeting). Always name the student and teacher properly. Attendance is auto-marked ONLY when both the teacher and the student join a SYB Zoom meeting for at least 5 minutes (snapshot zoomMeetings shows attendanceApplied/attendanceNote). If a class happened directly on the teacher's own Zoom call outside the system, there are no participants to verify - tell the admin to mark that attendance manually in Attendance. Never claim a Zoom meeting or link was created/sent unless the action was really applied.
@@ -635,6 +661,8 @@ Supported action schemas:
   {"action":"create_zoom_meeting","kind":"Demo|Class","demoId":"D-...","studentId":"P-...","teacher":"Exact teacher name","date":"YYYY-MM-DD","time":"HH:MM","duration":30,"topic":"Demo Class - Student Name","sendLinks":true}
 - Send the Zoom join link for an existing meeting on WhatsApp (student, teacher, or both):
   {"action":"send_zoom_links","meetingId":"ZM-...","recipients":["student","teacher"]}
+- Copy a view-only demo link for the current filters, or for Today / Tomorrow / Upcoming demos (optionally narrowed by status, teacher, course, or search text). The link opens signed-out viewers straight into Demos with the same filters, view-only:
+  {"action":"share_demo_view","when":"today|tomorrow|upcoming|","status":"Pending|Past|Enrolled|Cancelled|All","teacher":"Exact teacher name","course":"Exact course name","query":"search text"}
 
 PHONE NUMBER UPDATES: A person's number lives only in "contact" (contact number) and "whatsapp" (WhatsApp number). Never invent keys like "number", "phone", or "mobile" in a patch - put one given number in both contact and whatsapp unless the admin says they differ.
 
@@ -1554,6 +1582,12 @@ export function describeAiAction(action, data) {
       : 'student & teacher';
     return [`Send Zoom join link${meeting?.topic ? ` for "${meeting.topic}"` : ''} to ${who} on WhatsApp`];
   }
+  if (action.action === 'share_demo_view') {
+    const when = normalizeDemoDateFilter(action.when || action.dateFilter || action.filter || '');
+    const status = ['Pending', 'Past', 'Enrolled', 'Cancelled'].includes(action.status) ? action.status : 'All';
+    const label = when ? `${when} demos` : 'current demo filters';
+    return [`Copy the view-only demo link for ${label}${status !== 'All' ? ` (${status})` : ''}${action.teacher ? ` with teacher ${action.teacher}` : ''}${action.course ? ` in ${action.course}` : ''} — signed-out viewers can open it without signing in`];
+  }
   if (action.action === 'mark_attendance') {
     const sess = resolveSessionTarget(data, action);
     const target = sess?.name || action.studentName || 'selected class';
@@ -1825,6 +1859,36 @@ export function executeAiAction(action, data) {
           meetingId: meeting.id,
           recipients: Array.isArray(action.recipients) ? action.recipients : ['student', 'teacher'],
         },
+      },
+    };
+  }
+
+  if (action.action === 'share_demo_view') {
+    const when = normalizeDemoDateFilter(action.when || action.dateFilter || action.filter || '');
+    const status = ['Pending', 'Past', 'Enrolled', 'Cancelled'].includes(action.status) ? action.status : 'All';
+    const teacher = String(action.teacher || '').trim();
+    const course = String(action.course || '').trim();
+    const queryText = String(action.query || action.search || '').trim();
+    const today = todayISO();
+    const matched = (data.demos || []).filter(
+      (d) =>
+        demoMatchesStatusFilter(d, status) &&
+        demoMatchesDateFilter(d, when, today) &&
+        (!teacher || normalize(d.teacher || d.backup1) === normalize(teacher)) &&
+        (!course || normalize(d.course) === normalize(course)) &&
+        (!queryText ||
+          [d.name, d.course, d.teacher, d.backup1, d.teacherPreference]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(queryText.toLowerCase())))
+    );
+    const label = when === 'Today' ? "today's demos" : when === 'Tomorrow' ? "tomorrow's demos" : when === 'Upcoming' ? 'upcoming demos' : 'these demos';
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy the view-only link for ${label} (${matched.length} demo${matched.length === 1 ? '' : 's'}).`,
+      sideEffect: {
+        type: 'copy_demo_link',
+        payload: { when, status, teacher, course, query: queryText, count: matched.length },
       },
     };
   }

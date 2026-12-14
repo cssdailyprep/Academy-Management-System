@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { prettyDate } from '../lib/constants.js';
 import { Badge, Button, Card, EmptyState, PageHeader, StatCard, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
 const TYPE_TABS = [
@@ -26,6 +27,7 @@ export function IssuesPage({
   conflicts = [],
   setModal,
   onMarkAttendance,
+  onOpenQuickView,
   askPrompt,
 }) {
   const { canEdit } = usePermissions();
@@ -88,7 +90,17 @@ export function IssuesPage({
           </span>
           <Badge status={item.status}>{item.status}</Badge>
         </div>
-        <b className="mt-1.5 block truncate text-xs font-bold text-ink">{item.name}</b>
+        <b className="mt-1.5 block truncate text-xs font-bold text-ink">
+          {/demo/i.test(item.kindLabel || item.table || '') ? (
+            <EntityHover kind="demo" name={item.name} demoId={item.record?.id} data={data} onOpen={onOpenQuickView}>
+              {item.name}
+            </EntityHover>
+          ) : (
+            <EntityHover kind="student" name={item.name} studentId={item.record?.studentId || item.record?.student} data={data} onOpen={onOpenQuickView}>
+              {item.name}
+            </EntityHover>
+          )}
+        </b>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
           <span>{item.date ? prettyDate(item.date) : `Every ${item.weekday}`}</span>
           <span>·</span>
@@ -267,7 +279,11 @@ export function IssuesPage({
                     <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-danger/10 text-danger">
                       <AlertTriangle size={14} />
                     </span>
-                    <b className="font-display text-sm font-bold text-ink">{conflict.teacher}</b>
+                    <b className="font-display text-sm font-bold text-ink">
+                      <EntityHover kind="teacher" name={conflict.teacher} data={data} onOpen={onOpenQuickView}>
+                        {conflict.teacher}
+                      </EntityHover>
+                    </b>
                     <Badge status="conflict">{conflict.typeLabel}</Badge>
                     {conflict.isBufferConflict && (
                       <Badge status="Pending">Within 1-hr gap</Badge>

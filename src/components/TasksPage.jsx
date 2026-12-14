@@ -33,6 +33,7 @@ import { getAutoOperationalTasks, getDayActivity } from '../lib/syncEngine.js';
 import { buildDailyTaskReport } from '../lib/dailyReport.js';
 import { usePermissions } from '../lib/permissions.js';
 import { Badge, Button, Card, EmptyState, ModalShell, PageHeader, SlideOverDrawer, SortControl, StatCard, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 
 const TASK_SORTS = [
   {
@@ -118,6 +119,7 @@ export function TasksPage({
   onToggleChecklist,
   onAddChecklist,
   onDeleteTask,
+  onOpenQuickView,
   askPrompt,
 }) {
   const { canEdit } = usePermissions();
@@ -308,7 +310,14 @@ export function TasksPage({
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
-              <User size={13} /> {activeTask.assignee || 'Unassigned'}
+              <User size={13} />{' '}
+              {activeTask.assignee && activeTask.assignee !== 'Admin' ? (
+                <EntityHover kind="teacher" name={activeTask.assignee} data={data} onOpen={onOpenQuickView}>
+                  {activeTask.assignee}
+                </EntityHover>
+              ) : (
+                activeTask.assignee || 'Unassigned'
+              )}
             </span>
             {activeTask.dueDate && (
               <span
@@ -358,7 +367,21 @@ export function TasksPage({
                   Related {TABLES[activeTask.linkedTable]?.singular || activeTask.linkedTable || 'item'}
                 </span>
                 <b className="mt-0.5 block truncate text-xs font-semibold text-ink">
-                  {activeTask.linkedName || activeTask.linkedId}
+                  {activeTask.linkedTable === 'students' ? (
+                    <EntityHover kind="student" name={activeTask.linkedName} studentId={activeTask.linkedId} data={data} onOpen={onOpenQuickView}>
+                      {activeTask.linkedName || activeTask.linkedId}
+                    </EntityHover>
+                  ) : activeTask.linkedTable === 'demos' ? (
+                    <EntityHover kind="demo" name={activeTask.linkedName} demoId={activeTask.linkedId} data={data} onOpen={onOpenQuickView}>
+                      {activeTask.linkedName || activeTask.linkedId}
+                    </EntityHover>
+                  ) : activeTask.linkedTable === 'teachers' ? (
+                    <EntityHover kind="teacher" name={activeTask.linkedName} teacherId={activeTask.linkedId} data={data} onOpen={onOpenQuickView}>
+                      {activeTask.linkedName || activeTask.linkedId}
+                    </EntityHover>
+                  ) : (
+                    activeTask.linkedName || activeTask.linkedId
+                  )}
                 </b>
               </div>
               {activeTask.linkedTable && (
@@ -859,8 +882,22 @@ export function TasksPage({
                               </b>
 
                               {t.linkedName && (
-                                <div className="mt-1.5 truncate text-[11px] font-medium text-brand-2">
-                                  {t.linkedName}
+                                <div className="mt-1.5 truncate text-[11px] font-medium text-brand-2" onClick={(e) => e.stopPropagation()}>
+                                  {t.linkedTable === 'students' ? (
+                                    <EntityHover kind="student" name={t.linkedName} studentId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : t.linkedTable === 'demos' ? (
+                                    <EntityHover kind="demo" name={t.linkedName} demoId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : t.linkedTable === 'teachers' ? (
+                                    <EntityHover kind="teacher" name={t.linkedName} teacherId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : (
+                                    t.linkedName
+                                  )}
                                 </div>
                               )}
 
@@ -947,8 +984,37 @@ export function TasksPage({
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted">
                               <span>{t.category}</span>
-                              {t.assignee && <span>Assignee: {t.assignee}</span>}
-                              {t.linkedName && <span className="text-brand-2">{t.linkedName}</span>}
+                              {t.assignee && (
+                                <span>
+                                  Assignee:{' '}
+                                  {t.assignee !== 'Admin' ? (
+                                    <EntityHover kind="teacher" name={t.assignee} data={data} onOpen={onOpenQuickView}>
+                                      {t.assignee}
+                                    </EntityHover>
+                                  ) : (
+                                    t.assignee
+                                  )}
+                                </span>
+                              )}
+                              {t.linkedName && (
+                                <span className="text-brand-2" onClick={(e) => e.stopPropagation()}>
+                                  {t.linkedTable === 'students' ? (
+                                    <EntityHover kind="student" name={t.linkedName} studentId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : t.linkedTable === 'demos' ? (
+                                    <EntityHover kind="demo" name={t.linkedName} demoId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : t.linkedTable === 'teachers' ? (
+                                    <EntityHover kind="teacher" name={t.linkedName} teacherId={t.linkedId} data={data} onOpen={onOpenQuickView}>
+                                      {t.linkedName}
+                                    </EntityHover>
+                                  ) : (
+                                    t.linkedName
+                                  )}
+                                </span>
+                              )}
                               {t.dueDate && (
                                 <span className={isOverdue ? 'font-bold text-danger' : ''}>
                                   Due {prettyDate(t.dueDate)}

@@ -31,6 +31,7 @@ import {
   getScheduleConflicts,
 } from '../lib/syncEngine.js';
 import { Badge, Button, Card, CardHeader, EmptyState, SortControl, StatCard, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
 const AGENDA_SORTS = [
@@ -81,6 +82,7 @@ export function OverviewPage({
   onQuickMark,
   onMarkAllPresent,
   onOpenStudentCalendar,
+  onOpenQuickView,
   onToggleTaskStatus,
 }) {
   const { canEdit } = usePermissions();
@@ -408,23 +410,43 @@ export function OverviewPage({
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (s.agendaType === 'Class' && onOpenStudentCalendar) {
-                                onOpenStudentCalendar(s.name || s.student, { initialDate: today });
-                              } else if (s.agendaType === 'Demo') {
-                                go('Demos', { selected: s });
-                              } else if (s.agendaType === 'Event') {
-                                go('Events', { selected: s });
-                              } else {
-                                go('Attendance');
-                              }
-                            }}
-                            className="truncate text-left text-xs font-semibold text-ink hover:text-brand hover:underline sm:text-[13px]"
-                          >
-                            {s.name || s.student}
-                          </button>
+                          {s.agendaType === 'Demo' || s.agendaType === 'Class' ? (
+                            <span className="truncate text-xs font-semibold text-ink sm:text-[13px]">
+                              <EntityHover
+                                kind={s.agendaType === 'Demo' ? 'demo' : 'student'}
+                                name={s.name || s.student}
+                                studentId={s.student}
+                                demoId={s.agendaType === 'Demo' ? s.id : undefined}
+                                data={data}
+                                onOpen={
+                                  onOpenQuickView ||
+                                  (() => {
+                                    if (s.agendaType === 'Class' && onOpenStudentCalendar) {
+                                      onOpenStudentCalendar(s.name || s.student, { initialDate: today });
+                                    } else if (s.agendaType === 'Demo') {
+                                      go('Demos', { selected: s });
+                                    }
+                                  })
+                                }
+                              >
+                                {s.name || s.student}
+                              </EntityHover>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (s.agendaType === 'Event') {
+                                  go('Events', { selected: s });
+                                } else {
+                                  go('Attendance');
+                                }
+                              }}
+                              className="truncate text-left text-xs font-semibold text-ink hover:text-brand hover:underline sm:text-[13px]"
+                            >
+                              {s.name || s.student}
+                            </button>
+                          )}
                           <Badge
                             status={
                               s.agendaType === 'Demo'
@@ -440,7 +462,14 @@ export function OverviewPage({
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted">
                           <span className="inline-flex items-center gap-1">
-                            <BookOpen size={12} /> {s.teacher || s.location || 'Academy'}
+                            <BookOpen size={12} />{' '}
+                            {s.teacher ? (
+                              <EntityHover kind="teacher" name={s.teacher} data={data} onOpen={onOpenQuickView}>
+                                {s.teacher}
+                              </EntityHover>
+                            ) : (
+                              s.location || 'Academy'
+                            )}
                           </span>
                           <span className="inline-flex items-center gap-1">
                             <Clock3 size={12} /> {s.time ? `${pktClock(s.time)} PKT` : 'All day / TBD'}
@@ -540,7 +569,13 @@ export function OverviewPage({
                       <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted">
                         <span>{prettyDate(ev.date)}</span>
                         {ev.time && <span>{pktClock(ev.time)} PKT</span>}
-                        {ev.teacher && <span>{ev.teacher}</span>}
+                        {ev.teacher && (
+                          <span onClick={(e) => e.stopPropagation()}>
+                            <EntityHover kind="teacher" name={ev.teacher} data={data} onOpen={onOpenQuickView}>
+                              {ev.teacher}
+                            </EntityHover>
+                          </span>
+                        )}
                       </div>
                     </div>
                     <ChevronRight size={15} className="shrink-0 text-muted" />

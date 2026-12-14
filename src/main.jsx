@@ -6,18 +6,22 @@ import {
   AlertTriangle,
   Bell,
   Bot,
+  CalendarDays as CalendarDaysIcon,
   MessageCircle,
   BookOpen,
   BookOpenText,
   CalendarDays,
   CalendarRange,
+  Check,
   CheckSquare,
   ChevronRight,
+  ChevronUp,
   ClipboardList,
   CreditCard,
   GraduationCap,
   LayoutDashboard,
   Link,
+  Link2,
   ListChecks,
   LoaderCircle,
   LogIn,
@@ -43,8 +47,19 @@ import {
   genId,
   normalize,
   prettyDate,
+  shiftDate,
   todayISO,
 } from './lib/constants.js';
+import {
+  DEMO_DATE_FILTERS,
+  buildDemoShareLink,
+  demoMatchesDateFilter,
+  demoMatchesStatusFilter,
+  normalizeDemoDateFilter,
+  parseDemoHash,
+  readDemoLinkFromLocation,
+} from './lib/demoFilters.js';
+import { toDemoViewRow } from './lib/demoView.js';
 import {
   addTaskChecklistItem,
   approveReviewSlot,
@@ -106,6 +121,7 @@ import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
 import { CoursesPage } from './components/CoursesPage.jsx';
 import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
 import { RecordsPage } from './components/RecordsPage.jsx';
+import { RecordDetail } from './components/RecordDetail.jsx';
 import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
 import { SettingsPage } from './components/SettingsPage.jsx';
 import { StaffAccessPage, StaffAccountModal } from './components/StaffAccessPage.jsx';
@@ -159,6 +175,251 @@ function readStore() {
     // Fall back to seed
   }
   return { data: hydrateAndRepairData(seed), mode: 'local' };
+}
+
+async function copyToClipboard(text) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the textarea fallback below.
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Horoscope-free view-only shell used for signed-out demo links. It must
+// never offer editing: every control here is read-only by construction.
+function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, statusFilter, onStatusFilterChange, query, onQueryChange, loading, error, onRetry, onSignIn }) {
+  const [copied, setCopied] = useState(false);
+  const tomorrow = shiftDate(today, 1);
+  const statusCounts = useMemo(() => {
+    const counts = { All: 0, Pending: 0, Past: 0, Enrolled: 0, Cancelled: 0 };
+    for (const d of demos || []) {
+      counts.All += 1;
+      for (const s of ['Pending', 'Past', 'Enrolled', 'Cancelled']) {
+        if (demoMatchesStatusFilter(d, s)) counts[s] += 1;
+      }
+    }
+    return counts;
+  }, [demos]);
+  const dateCounts = useMemo(() => {
+    const counts = { All: 0, Today: 0, Tomorrow: 0, Upcoming: 0 };
+    for (const d of demos || []) {
+      if (!demoMatchesStatusFilter(d, statusFilter)) continue;
+      counts.All += 1;
+      if (demoMatchesDateFilter(d, 'Today', today)) counts.Today += 1;
+      if (demoMatchesDateFilter(d, 'Tomorrow', today)) counts.Tomorrow += 1;
+      if (demoMatchesDateFilter(d, 'Upcoming', today)) counts.Upcoming += 1;
+    }
+    return counts;
+  }, [demos, statusFilter, today]);
+  const visible = useMemo(
+    () =>
+      (demos || [])
+        .filter((d) => demoMatchesStatusFilter(d, statusFilter))
+        .filter((d) => demoMatchesDateFilter(d, dateFilter, today))
+        .filter(
+          (d) =>
+            !query.trim() ||
+            [d.name, d.course, d.teacher, d.backup1, d.teacherPreference, d.id]
+              .filter(Boolean)
+              .some((v) => String(v).toLowerCase().includes(query.trim().toLowerCase()))
+        )
+        .sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`)),
+    [demos, statusFilter, dateFilter, today, query]
+  );
+  const copyLink = async () => {
+    const url = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter,
+      dateFilter,
+      query,
+    });
+    const ok = await copyToClipboard(url);
+    setCopied(ok);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+  const title = dateFilter === 'Today' ? "Today's Demos" : dateFilter === 'Tomorrow' ? "Tomorrow's Demos" : dateFilter === 'Upcoming' ? 'Upcoming Demos' : 'Demos';
+  return (
+    <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-6 sm:px-6">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="size-10 rounded-xl object-contain" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-bold uppercase tracking-[1.6px] text-muted">SYB Hedayat Academy Desk</p>
+          <h1 className="font-display text-xl font-extrabold text-ink">{title}</h1>
+          <p className="text-xs text-muted">
+            View only — no sign-in needed. {prettyDate(today)} PKT
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => { void copyLink(); }}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-xs font-semibold text-ink transition hover:border-brand/30 hover:bg-pale"
+        >
+          {copied ? <Check size={14} /> : <Link2 size={14} />} {copied ? 'Link copied' : 'Copy this view link'}
+        </button>
+        {onSignIn && (
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white transition hover:bg-brand-2"
+          >
+            <LogIn size={14} /> Sign in
+          </button>
+        )}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Filter demos by date">
+        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+        <button
+          type="button"
+          onClick={() => onDateFilterChange('')}
+          aria-pressed={!dateFilter}
+          className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${!dateFilter ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+        >
+          All dates ({dateCounts.All})
+        </button>
+        {DEMO_DATE_FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            onClick={() => onDateFilterChange(dateFilter === f.value ? '' : f.value)}
+            aria-pressed={dateFilter === f.value}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${dateFilter === f.value ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+          >
+            {f.label} ({dateCounts[f.value]})
+          </button>
+        ))}
+        <div className="ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5">
+          <Search size={14} className="text-muted" />
+          <input
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            placeholder="Search demos…"
+            className="w-36 bg-transparent text-xs text-ink outline-0 placeholder:text-muted"
+          />
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-1" aria-label="Filter demos by status">
+        {['All', 'Pending', 'Past', 'Enrolled', 'Cancelled'].map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => onStatusFilterChange(s)}
+            aria-pressed={statusFilter === s}
+            className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand' : 'text-muted hover:bg-pale hover:text-ink'}`}
+          >
+            {s === 'All' ? `All (${statusCounts.All})` : `${s} (${statusCounts[s]})`}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-14 text-xs text-muted">
+          <LoaderCircle className="animate-spin text-brand" size={18} /> Loading demos…
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-danger/20 bg-danger/10 px-4 py-8 text-center">
+          <p className="text-sm font-semibold text-danger">These demos could not be loaded</p>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">{error}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-4 inline-flex h-9 items-center rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-2"
+          >
+            Try again
+          </button>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="rounded-xl border border-line bg-white px-6 py-14 text-center">
+          <CalendarDaysIcon size={28} className="mx-auto text-muted" />
+          <p className="mt-3 font-display text-sm font-bold text-ink">No demos found</p>
+          <p className="mt-1 text-xs text-muted">
+            {dateFilter === 'Today'
+              ? `There are no demos on ${prettyDate(today)} with these filters.`
+              : dateFilter === 'Tomorrow'
+                ? `There are no demos on ${prettyDate(tomorrow)} with these filters.`
+                : dateFilter === 'Upcoming'
+                  ? `There are no upcoming demos after ${prettyDate(today)} with these filters.`
+                  : 'Try a different date, status, or search.'}
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)]">
+          <div className="divide-y divide-line md:hidden">
+            {visible.map((d) => (
+              <div key={d.id || `${d.name}-${d.date}-${d.time}`} className="space-y-1.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <b className="text-sm font-bold text-ink">{d.name || 'Demo'}</b>
+                  <span className="rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
+                </div>
+                <p className="text-xs text-muted">
+                  {prettyDate(d.date)}{d.time ? ` · ${d.time}` : ''}
+                </p>
+                <p className="text-xs text-ink/80">
+                  {d.course || 'Course TBD'} · Teacher: {d.teacher || d.backup1 || 'Unassigned'}
+                </p>
+                {(d.contact || d.whatsapp) && <p className="text-xs text-muted">{d.whatsapp || d.contact}</p>}
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
+                  <th className="px-4 py-3">Student</th>
+                  <th className="px-3 py-3">Date & Time</th>
+                  <th className="px-3 py-3">Course</th>
+                  <th className="px-3 py-3">Teacher</th>
+                  <th className="px-3 py-3">Phone / WhatsApp</th>
+                  <th className="px-3 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {visible.map((d) => (
+                  <tr key={d.id || `${d.name}-${d.date}-${d.time}`} className="hover:bg-pale/60">
+                    <td className="px-4 py-3 font-semibold text-ink">{d.name || 'Demo'}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-ink/85">
+                      {prettyDate(d.date)}{d.time ? <span className="block text-[11px] text-muted">{d.time} PKT</span> : null}
+                    </td>
+                    <td className="px-3 py-3 text-ink/85">{d.course || '—'}</td>
+                    <td className="px-3 py-3 text-ink/85">{d.teacher || d.backup1 || 'Unassigned'}</td>
+                    <td className="px-3 py-3 text-ink/85">{d.whatsapp || d.contact || '—'}</td>
+                    <td className="px-3 py-3">
+                      <span className="inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
+                      {d.enrollment === 'Enrolled' && (
+                        <span className="ml-1 inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">Enrolled</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="border-t border-line px-4 py-3 text-xs text-muted">
+            Showing <b className="text-ink">{visible.length}</b> demo{visible.length === 1 ? '' : 's'} · View only — sign in to book, edit, or enroll.
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 class ErrorBoundary extends React.Component {
@@ -301,6 +562,7 @@ function App() {
 
   // AI State
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatMinimized, setChatMinimized] = useState(false);
   const [chat, setChat] = useState([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [chatText, setChatText] = useState('');
@@ -333,6 +595,16 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
+  const [demoDateFilter, setDemoDateFilter] = useState(() => readDemoLinkFromLocation(window.location).dateFilter);
+  const [demoViewState, setDemoViewState] = useState({ loading: false, error: '', demos: [], today: todayISO(), loaded: false });
+
+  // A signed-in user is never in Preview mode. Demo view-only links briefly
+  // turn Preview on so signed-out visitors can look without logging in; the
+  // moment they (or anyone) sign in, Preview must switch itself off or the
+  // "Sign in to add, edit, or delete" banner lies to a signed-in user.
+  useEffect(() => {
+    if (authState.user) setPreviewMode(false);
+  }, [authState.user]);
   const [zoomStatus, setZoomStatus] = useState({ configured: false, loading: true, account: null });
   const [staffDirectoryState, setStaffDirectoryState] = useState({ loading: false, error: '' });
   const lastSavedAtRef = useRef(0);
@@ -709,7 +981,8 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        setChatOpen((x) => !x);
+        if (chatOpen && !chatMinimized) setChatMinimized(true);
+        else { setChatOpen(true); setChatMinimized(false); }
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'n') {
         const tag = document.activeElement?.tagName;
@@ -844,10 +1117,138 @@ function App() {
     setSelected(options.selected || null);
     setFilter('All');
     setQuery('');
+    if (p === 'Demos') {
+      const nextDateFilter = options.demoDateFilter !== undefined ? normalizeDemoDateFilter(options.demoDateFilter) : '';
+      setDemoDateFilter(nextDateFilter);
+      if (options.demoStatus) setFilter(options.demoStatus);
+      if (options.demoQuery !== undefined) setQuery(String(options.demoQuery || '').slice(0, 120));
+    }
     setMobileMenu(false);
     setNotifOpen(false);
     const slug = p.toLowerCase().replaceAll(' ', '-');
-    if (location.hash !== `#${slug}`) history.replaceState(null, '', `#${slug}`);
+    if (p === 'Demos') {
+      const nextHash = buildDemoShareLink({
+        origin: location.origin,
+        pathname: location.pathname,
+        statusFilter: options.demoStatus || 'All',
+        dateFilter: options.demoDateFilter !== undefined ? options.demoDateFilter : '',
+        query: options.demoQuery || '',
+      }).split('#')[1];
+      if (location.hash.slice(1) !== nextHash) history.replaceState(null, '', `#${nextHash}`);
+    } else if (location.hash !== `#${slug}`) {
+      history.replaceState(null, '', `#${slug}`);
+    }
+  }
+
+  // Keep the URL in sync while the admin filters Demos, so the visible page
+  // (and any copied link) always matches what is on screen.
+  useEffect(() => {
+    if (page !== 'Demos') return;
+    const nextHash = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter: filter,
+      dateFilter: demoDateFilter,
+      query,
+    }).split('#')[1];
+    if (window.location.hash.slice(1) !== nextHash) {
+      history.replaceState(null, '', `#${nextHash}`);
+    }
+  }, [page, filter, demoDateFilter, query]);
+
+  const loadDemoView = React.useCallback(async () => {
+    setDemoViewState((s) => ({ ...s, loading: true, error: '' }));
+    try {
+      const res = await fetch('/api/demo-view', { headers: { Accept: 'application/json' } });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDemoViewState({
+          loading: false,
+          loaded: true,
+          demos: [],
+          today: todayISO(),
+          error: json?.error || 'These demos could not be loaded. Please try again.',
+        });
+        return;
+      }
+      const demos = Array.isArray(json.demos) ? json.demos.map(toDemoViewRow) : [];
+      setDemoViewState({
+        loading: false,
+        loaded: true,
+        demos,
+        today: json.today || todayISO(),
+        error: '',
+      });
+    } catch {
+      setDemoViewState((s) => ({
+        ...s,
+        loading: false,
+        loaded: true,
+        error: 'These demos could not be loaded. Check your connection and try again.',
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    const link = readDemoLinkFromLocation(window.location);
+    if (!link.isDemoLink || authState.user) return;
+    setPreviewMode(true);
+    setPage('Demos');
+    setDemoDateFilter(link.dateFilter);
+    setFilter(link.statusFilter);
+    setQuery(link.query);
+    void loadDemoView();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const link = readDemoLinkFromLocation(window.location);
+      if (!link.isDemoLink) return;
+      setPage('Demos');
+      setDemoDateFilter(link.dateFilter);
+      setFilter(link.statusFilter);
+      setQuery(link.query);
+      if (!authState.user) {
+        setPreviewMode(true);
+        void loadDemoView();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [authState.user, loadDemoView]);
+
+  // Signed-out demo links (#demos?when=today) should use fresh server data,
+  // not whatever happens to be cached in this browser's local storage.
+  const isSignedOutDemoView = Boolean(
+    backend && !authState.user && previewMode && readDemoLinkFromLocation(window.location).isDemoLink
+  );
+  const effectiveData = isSignedOutDemoView
+    ? { ...data, demos: demoViewState.demos, teachers: demoViewState.teachers || data.teachers }
+    : data;
+  const effectiveToday = isSignedOutDemoView ? demoViewState.today || today : today;
+  const signedOutDemoViewData = useMemo(() => {
+    if (!isSignedOutDemoView) return null;
+    return hydrateAndRepairData({
+      demos: demoViewState.demos || [],
+      teachers: demoViewState.teachers || [],
+    });
+  }, [isSignedOutDemoView, demoViewState.demos, demoViewState.teachers]);
+  const signedOutDemoRows = signedOutDemoViewData?.demos || demoViewState.demos || [];
+  const effectiveDataForAi = isSignedOutDemoView
+    ? { ...data, demos: signedOutDemoRows, teachers: signedOutDemoViewData?.teachers || demoViewState.teachers || data.teachers }
+    : data;
+
+  function handleDemoDateFilterChange(value) {
+    setDemoDateFilter(normalizeDemoDateFilter(value));
+  }
+
+  function handleStatusFilterChange(value) {
+    setFilter(value);
+  }
+
+  function handleDemoQueryChange(value) {
+    setQuery(value);
   }
 
   // Hash routing (including legacy schedule hashes)
@@ -876,6 +1277,15 @@ function App() {
       'Settings',
     ];
     const applyHash = () => {
+      const parsed = parseDemoHash(location.hash);
+      if (parsed.isDemoLink) {
+        go('Demos', {
+          demoDateFilter: parsed.dateFilter,
+          demoStatus: parsed.statusFilter,
+          demoQuery: parsed.query,
+        });
+        return;
+      }
       const raw = location.hash.slice(1).toLowerCase();
       if (!raw) return;
       if (raw === 'daily-schedule') return go('Schedule', { scheduleTab: 'Daily' });
@@ -1266,6 +1676,33 @@ function App() {
       status: 'Enrolled',
     };
   }, [calendarModal, data.students]);
+
+  // Global quick-view: hovering a student/demo/teacher name anywhere shows a
+  // preview card; clicking opens this modal without leaving the current page.
+  const [quickView, setQuickView] = useState(null); // { table, id }
+  const quickViewRow = useMemo(() => {
+    if (!quickView) return null;
+    const list = data?.[quickView.table] || [];
+    return list.find((r) => r.id === quickView.id) || null;
+  }, [quickView, data]);
+  function handleOpenQuickView(kindOrRecord, maybeId) {
+    const kindMap = { student: 'students', demo: 'demos', teacher: 'teachers' };
+    if (kindOrRecord && typeof kindOrRecord === 'object' && kindOrRecord.id) {
+      const table =
+        kindOrRecord.__table ||
+        (data.students?.some((s) => s.id === kindOrRecord.id)
+          ? 'students'
+          : data.demos?.some((d) => d.id === kindOrRecord.id)
+            ? 'demos'
+            : data.teachers?.some((t) => t.id === kindOrRecord.id)
+              ? 'teachers'
+              : null);
+      if (table) setQuickView({ table, id: kindOrRecord.id });
+      return;
+    }
+    const table = kindMap[kindOrRecord];
+    if (table && maybeId) setQuickView({ table, id: typeof maybeId === 'object' ? maybeId.id : maybeId });
+  }
 
   function handleConvertLeadToDemo(leadRow) {
     if (!guardPerm('admissions', 'book demos from leads')) return;
@@ -1865,6 +2302,7 @@ function App() {
     setPendingAction(null);
     setLastAppliedUndo(null);
     setChatOpen(true);
+    setChatMinimized(false);
   }
 
   function deleteConversation(conversationId) {
@@ -2305,6 +2743,28 @@ function App() {
   }
 
   async function runSingleAiSideEffect(fx, { createdMeetings = [] } = {}) {
+    if (fx?.type === 'copy_demo_link') {
+      const p = fx.payload || {};
+      const url = buildDemoShareLink({
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        statusFilter: p.status || 'All',
+        dateFilter: p.when || '',
+        query: p.query || '',
+      });
+      const ok = await copyToClipboard(url);
+      if (ok) {
+        return {
+          ok: true,
+          text: `Demo link copied (${p.count ?? 0} demos) — it opens with the same filters and works without sign-in (view only): ${url}`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'clipboard unavailable',
+        text: `Could not copy automatically. Copy this demo link manually: ${url}`,
+      };
+    }
     if (fx?.type === 'send_whatsapp') {
       const p = fx.payload || {};
       try {
@@ -2599,6 +3059,7 @@ function App() {
 
   function askPrompt(prompt) {
     setChatOpen(true);
+    setChatMinimized(false);
     sendChat(prompt);
   }
 
@@ -2857,7 +3318,40 @@ function App() {
     );
   }
 
-  if (backend && !authState.user && !previewMode) {
+  const currentDemoLink = readDemoLinkFromLocation(window.location);
+  const signedOutDemoLink = Boolean(backend && !authState.user && currentDemoLink.isDemoLink);
+
+  const isSignedOutDemoViewMode = Boolean(
+    backend && !authState.user && previewMode && page === 'Demos' && currentDemoLink.isDemoLink
+  );
+
+  if (isSignedOutDemoViewMode) {
+    return (
+      <div className="min-h-screen bg-pale text-ink">
+        <DemoViewOnlyPage
+          demos={signedOutDemoRows}
+          today={effectiveToday}
+          dateFilter={demoDateFilter}
+          onDateFilterChange={handleDemoDateFilterChange}
+          statusFilter={filter}
+          onStatusFilterChange={handleStatusFilterChange}
+          query={query}
+          onQueryChange={handleDemoQueryChange}
+          loading={demoViewState.loading}
+          error={demoViewState.error}
+          onRetry={() => { void loadDemoView(); }}
+          onSignIn={() => setPreviewMode(false)}
+        />
+        <Toast
+          message={toastState.message}
+          onUndo={toastState.onUndo}
+          onDismiss={() => setToastState({ message: '', onUndo: null })}
+        />
+      </div>
+    );
+  }
+
+  if (backend && !authState.user && !previewMode && !signedOutDemoLink) {
     return (
       <LoginScreen
         email={loginEmail}
@@ -3315,6 +3809,7 @@ function App() {
               onQuickMark={handleMarkAttendance}
               onMarkAllPresent={handleMarkAllPresent}
               onOpenStudentCalendar={handleOpenStudentCalendar}
+              onOpenQuickView={handleOpenQuickView}
               onToggleTaskStatus={handleToggleTaskStatus}
             />
           )}
@@ -3331,6 +3826,7 @@ function App() {
               onToggleChecklist={handleToggleTaskChecklist}
               onAddChecklist={handleAddTaskChecklist}
               onDeleteTask={(row) => handleDeleteRecord('tasks', row)}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
@@ -3344,6 +3840,7 @@ function App() {
               go={go}
               onSaveEvent={(ev) => saveRecord('events', ev)}
               onDeleteEvent={(row) => handleDeleteRecord('events', row)}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
@@ -3358,6 +3855,7 @@ function App() {
               onCreateSessionFromTemplate={handleCreateSingleSession}
               onApproveSlot={handleApproveSlot}
               onDeleteSlot={(slot) => handleDeleteRecord('slots', slot)}
+              onOpenQuickView={handleOpenQuickView}
               exportTable={(t) => exportRows(t, data[t])}
               fileRef={fileRef}
               askPrompt={askPrompt}
@@ -3376,6 +3874,7 @@ function App() {
               onMarkAllPresent={handleMarkAllPresent}
               onCreateDay={handleCreateDaySessions}
               onOpenStudentCalendar={handleOpenStudentCalendar}
+              onOpenQuickView={handleOpenQuickView}
               setModal={setModal}
               askPrompt={askPrompt}
             />
@@ -3387,6 +3886,7 @@ function App() {
               go={go}
               setModal={setModal}
               onExportReport={exportPayoutReport}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
@@ -3440,6 +3940,7 @@ function App() {
               conflicts={scheduleConflicts}
               setModal={setModal}
               onMarkAttendance={handleMarkAttendance}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
               go={go}
             />
@@ -3454,6 +3955,7 @@ function App() {
               onUpdateFollowUp={handleUpdateFollowUp}
               onMarkNotJoining={handleMarkFollowUpNotJoining}
               onAddFollowUp={handleAddFollowUp}
+              onOpenQuickView={handleOpenQuickView}
               onNotify={setToast}
               askPrompt={askPrompt}
             />
@@ -3462,8 +3964,8 @@ function App() {
           {activeTable && (
             <RecordsPage
               table={activeTable}
-              data={data}
-              rows={data[activeTable] || []}
+              data={effectiveData}
+              rows={effectiveData[activeTable] || []}
               query={query}
               setQuery={setQuery}
               filter={filter}
@@ -3487,6 +3989,10 @@ function App() {
               onBulkUpdate={handleBulkUpdate}
               go={go}
               askPrompt={askPrompt}
+              demoDateFilter={demoDateFilter}
+              onDemoDateFilterChange={handleDemoDateFilterChange}
+              readOnly={isSignedOutDemoView}
+              onNotify={setToast}
             />
           )}
 
@@ -3588,10 +4094,10 @@ function App() {
       </nav>
 
       {/* Floating SYB Agent Button */}
-      {!chatOpen && (
+      {!chatOpen && !isSignedOutDemoView && (
         <button
           type="button"
-          onClick={() => setChatOpen(true)}
+          onClick={() => { setChatOpen(true); setChatMinimized(false); }}
           className="fixed bottom-[4.5rem] right-3 z-30 flex h-11 items-center gap-2 rounded-2xl border border-brand/20 bg-white px-4 text-xs font-bold text-brand shadow-lg transition hover:-translate-y-0.5 hover:border-brand/40 hover:bg-mint sm:bottom-[4.5rem] sm:right-4 lg:bottom-5 lg:right-5"
         >
           <span className="relative grid size-6 place-items-center rounded-lg bg-brand text-white">
@@ -3621,8 +4127,45 @@ function App() {
         </button>
       )}
 
+      {/* Minimized SYB Agent bar (panel shrinks to a bottom bar; chat stays mounted) */}
+      {chatOpen && chatMinimized && !isSignedOutDemoView && (
+        <div className="fixed inset-x-3 bottom-[4.5rem] z-30 flex h-11 items-center gap-2 rounded-2xl border border-brand/20 bg-white px-4 text-xs font-bold text-brand shadow-lg sm:inset-auto sm:bottom-[4.5rem] sm:right-4 sm:w-[min(440px,calc(100vw-32px))] lg:bottom-32 lg:right-5">
+          <span className="relative grid size-6 shrink-0 place-items-center rounded-lg bg-brand text-white">
+            <Sparkles size={13} />
+            {aiBusy && <span className="absolute -right-1 -top-1 size-2.5 rounded-full bg-gold ring-2 ring-white animate-pulse" />}
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            {activeGoal
+              ? activeGoal.isOffline || activeGoal.phase === 'waiting_network'
+                ? 'Goal waiting for net…'
+                : 'Goal running…'
+              : aiBusy
+                ? 'SYB Agent working…'
+                : 'SYB Agent'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setChatMinimized(false)}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-brand"
+            aria-label="Restore SYB Agent"
+            title="Restore"
+          >
+            <ChevronUp size={17} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setChatOpen(false); setChatMinimized(false); }}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
+            aria-label="Close SYB Agent"
+            title="Close"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
       {/* AI Chat Workspace */}
-      {chatOpen && (
+      {chatOpen && !isSignedOutDemoView && (
         <ChatPanel
           chat={chat}
           aiBusy={aiBusy}
@@ -3639,8 +4182,10 @@ function App() {
           onNewChat={resetChat}
           onRegenerate={regenerateLast}
           onEditUserMessage={editUserMessage}
-          onClose={() => setChatOpen(false)}
-          data={data}
+          onClose={() => { setChatOpen(false); setChatMinimized(false); }}
+          minimized={chatMinimized}
+          onToggleMinimize={() => setChatMinimized((x) => !x)}
+          data={effectiveDataForAi}
           currentPage={page}
           selectedRecord={selected}
           aiMode={aiMode}
@@ -3658,6 +4203,25 @@ function App() {
       )}
 
       {/* Modals */}
+      {quickViewRow && quickView && (
+        <RecordDetail
+          table={quickView.table}
+          row={quickViewRow}
+          data={data}
+          go={go}
+          setModal={setModal}
+          onDelete={handleDeleteRecord}
+          onRemoveMember={removeMember}
+          onEnrollFromDemo={handleEnrollFromDemo}
+          onConvertLeadToDemo={handleConvertLeadToDemo}
+          onQuickSessionMark={handleMarkAttendance}
+          onMoveToFollowUp={handleMoveToFollowUp}
+          onConfirmPaymentAndEnroll={handleConfirmPaymentAndEnroll}
+          onOpenStudentCalendar={handleOpenStudentCalendar}
+          askPrompt={askPrompt}
+          onClose={() => setQuickView(null)}
+        />
+      )}
       {calendarStudent && (
         <StudentAttendanceModal
           student={calendarStudent}
@@ -3794,8 +4358,3 @@ createRoot(document.getElementById('root')).render(
     <App />
   </ErrorBoundary>
 );
-
-
-
-
-

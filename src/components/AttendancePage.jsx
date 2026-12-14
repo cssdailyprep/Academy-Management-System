@@ -28,6 +28,7 @@ import {
   sessionStudentName,
 } from '../lib/syncEngine.js';
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
 const stateOf = (r) => r.studentMark || r.teacherMark || 'Pending';
@@ -90,6 +91,7 @@ export function AttendancePage({
   onMarkAllPresent,
   onCreateDay,
   onOpenStudentCalendar,
+  onOpenQuickView,
   setModal,
   askPrompt,
 }) {
@@ -545,13 +547,11 @@ export function AttendancePage({
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openStudentCalForRow(r)}
-                              className="text-left text-sm font-bold text-ink underline-offset-2 hover:text-brand hover:underline"
-                            >
-                              {sessionStudentName(r)}
-                            </button>
+                            <span className="text-sm font-bold text-ink">
+                              <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                                {sessionStudentName(r)}
+                              </EntityHover>
+                            </span>
                             {go && findStudentProfileForRow(r) && (
                               <button
                                 type="button"
@@ -567,13 +567,9 @@ export function AttendancePage({
                           </div>
                           <div className="mt-0.5 text-xs text-muted">
                             {r.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(r.teacher)}
-                                className="text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {r.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               r.teacher || 'Unassigned'
                             )}{' '}
@@ -660,14 +656,11 @@ export function AttendancePage({
                           </td>
                           <td className="px-4 py-3 font-semibold text-ink">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openStudentCalForRow(r)}
-                                className="inline-flex items-center gap-1.5 text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                                title="Open student attendance calendar"
-                              >
-                                <span>{sessionStudentName(r)}</span>
-                              </button>
+                              <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                                <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                                  {sessionStudentName(r)}
+                                </EntityHover>
+                              </span>
                               {go && findStudentProfileForRow(r) && (
                                 <button
                                   type="button"
@@ -689,13 +682,9 @@ export function AttendancePage({
                           </td>
                           <td className="px-4 py-3 text-muted">
                             {r.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(r.teacher)}
-                                className="text-left text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {r.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               r.teacher || 'Unassigned'
                             )}
@@ -851,9 +840,19 @@ export function AttendancePage({
                     <div key={r.id} className="space-y-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <b className="text-sm font-bold text-ink">{sessionStudentName(r)}</b>
+                          <b className="text-sm font-bold text-ink">
+                            <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                              {sessionStudentName(r)}
+                            </EntityHover>
+                          </b>
                           <div className="mt-0.5 text-xs text-muted">
-                            {prettyDate(r.date)} · {r.teacher || 'Unassigned'}
+                            {prettyDate(r.date)} · {r.teacher ? (
+                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                {r.teacher}
+                              </EntityHover>
+                            ) : (
+                              'Unassigned'
+                            )}
                           </div>
                         </div>
                         <Badge status="Pending">Overdue</Badge>
@@ -891,13 +890,9 @@ export function AttendancePage({
                           </td>
                           <td className="px-4 py-3 font-semibold text-ink">
                             <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openStudentCalForRow(r)}
-                                className="text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
                                 {sessionStudentName(r)}
-                              </button>
+                              </EntityHover>
                               {go && findStudentProfileForRow(r) && (
                                 <button
                                   type="button"
@@ -913,13 +908,9 @@ export function AttendancePage({
                           </td>
                           <td className="px-4 py-3 text-muted">
                             {r.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(r.teacher)}
-                                className="text-left text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {r.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               r.teacher || 'Unassigned'
                             )}
@@ -990,15 +981,11 @@ export function AttendancePage({
                           className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
                         >
                           <div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenStudentCalendar?.(student, { initialDate: missedSession.date })
-                              }
-                              className="font-bold text-ink hover:text-brand hover:underline"
-                            >
-                              {student.name}
-                            </button>
+                            <span className="font-bold text-ink">
+                              <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student, { initialDate: missedSession.date }))}>
+                                {student.name}
+                              </EntityHover>
+                            </span>
                             <div className="mt-0.5 text-muted">
                               Missed on <b>{prettyDate(missedSession.date)}</b> ({missedSession.studentMark}) ·{' '}
                               Teacher: <b>{missedSession.teacher || student.teacher || 'Unassigned'}</b>
@@ -1046,15 +1033,11 @@ export function AttendancePage({
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenStudentCalendar?.(student, { initialDate: coverupSession.date })
-                                }
-                                className="font-bold text-ink hover:text-brand hover:underline"
-                              >
-                                {student.name}
-                              </button>
+                              <span className="font-bold text-ink">
+                                <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student, { initialDate: coverupSession.date }))}>
+                                  {student.name}
+                                </EntityHover>
+                              </span>
                               <Badge status="Coverup Class">Coverup</Badge>
                             </div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-muted">
@@ -1102,15 +1085,11 @@ export function AttendancePage({
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenStudentCalendar?.(student, { initialDate: coverupSession.date })
-                                }
-                                className="font-bold text-ink hover:text-brand hover:underline"
-                              >
-                                {student.name}
-                              </button>
+                              <span className="font-bold text-ink">
+                                <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student, { initialDate: coverupSession.date }))}>
+                                  {student.name}
+                                </EntityHover>
+                              </span>
                               <Badge status="Conducted">Conducted (Payable)</Badge>
                             </div>
                             <div className="mt-0.5 text-muted">
@@ -1170,7 +1149,11 @@ export function AttendancePage({
                     <td className="px-4 py-3 font-semibold text-ink">
                       <div className="flex items-center gap-2">
                         <CalendarDays size={14} className="shrink-0 text-brand opacity-70 group-hover:opacity-100" />
-                        <span className="group-hover:text-brand group-hover:underline">{student.name}</span>
+                        <span className="group-hover:text-brand group-hover:underline">
+                          <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student))}>
+                            {student.name}
+                          </EntityHover>
+                        </span>
                         {go && (
                           <button
                             type="button"
@@ -1189,16 +1172,11 @@ export function AttendancePage({
                     </td>
                     <td className="px-4 py-3 text-muted">
                       {student.teacher && go ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openTeacher(student.teacher);
-                          }}
-                          className="text-left text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                        >
-                          {student.teacher}
-                        </button>
+                        <span onClick={(e) => e.stopPropagation()}>
+                          <EntityHover kind="teacher" name={student.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                            {student.teacher}
+                          </EntityHover>
+                        </span>
                       ) : (
                         student.teacher || '—'
                       )}
@@ -1260,17 +1238,14 @@ export function AttendancePage({
                   <tr key={teacher.id} className="hover:bg-pale/50">
                     <td className="px-4 py-3 font-semibold text-ink">
                       {go ? (
-                        <button
-                          type="button"
-                          onClick={() => go('Teachers', { selected: teacher })}
-                          className="text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                        >
-                          {teacher.name}
-                        </button>
+                        <span className="font-semibold text-ink">
+                          <EntityHover kind="teacher" name={teacher.name} teacherId={teacher.id} data={data} onOpen={onOpenQuickView || (() => go('Teachers', { selected: teacher }))}>
+                            {teacher.name}
+                          </EntityHover>
+                        </span>
                       ) : (
                         teacher.name
                       )}
-                      <div className="text-[10px] font-normal text-muted">{teacher.id}</div>
                     </td>
                     <td className="px-4 py-3">
                       <Badge status={teacher.status}>{teacher.status}</Badge>
