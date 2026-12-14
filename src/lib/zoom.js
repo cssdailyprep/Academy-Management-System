@@ -4,11 +4,20 @@ import { findStudentFor, findTeacherFor, markSessionFields } from './syncEngine.
 const API_BASE = '/api/zoom';
 const MIN_ATTENDANCE_MINUTES = 5;
 
+// Optional token provider (set by the app shell with the signed-in user's
+// Supabase access token). Mutating Zoom calls send it so the server can
+// verify the caller's role before touching Zoom.
+let accessTokenProvider = null;
+export function setZoomAccessTokenProvider(fn) {
+  accessTokenProvider = typeof fn === 'function' ? fn : null;
+}
+
 async function zoomRequest(action, { method = 'GET', body, accessToken, params } = {}) {
   const query = new URLSearchParams({ action, ...(params || {}) });
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  const token = accessToken || (accessTokenProvider ? accessTokenProvider() : '');
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${API_BASE}?${query.toString()}`, {
     method,

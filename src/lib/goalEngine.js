@@ -10,6 +10,7 @@ import {
   stripStreamingActionBlock,
 } from './aiEngine.js';
 import { normalize, todayISO } from './constants.js';
+import { aiActionPermissionKey, hasMemberPermission, permissionLabel } from './permissions.js';
 import { getMergedCourseCatalog } from './courses.js';
 import { findStudentFor } from './syncEngine.js';
 
@@ -796,14 +797,23 @@ ${lastAssistantReply || '(none)'}`;
 
 function summarizeGoalPermissionBlock(action, permissions) {
   if (!permissions || !action) return '';
+  const member = permissions.member;
+  if (!member) return '';
   const blocked = [];
   for (const act of flattenAiActions(action)) {
-    if (act.table && permissions.canEditTable && !permissions.canEditTable(act.table)) {
-      blocked.push(act.table);
+    const key = aiActionPermissionKey(act);
+    if (key === '__none') {
+      blocked.push('unsupported action');
+    } else if (key === '__signedIn') {
+      if (member.isGuest || member.status !== 'Active') blocked.push('signed-in access');
+    } else if (key === '__admin') {
+      if (!permissions.canManageStaff) blocked.push('administrator access');
+    } else if (!hasMemberPermission(member, key, true)) {
+      blocked.push(permissionLabel(key));
     }
   }
   if (!blocked.length) return '';
-  return `Your ${permissions.member?.role || 'current'} account access does not allow updating ${[...new Set(blocked)].join(', ')}. Ask an Admin to update your permissions or perform this change.`;
+  return `Your ${member.role || 'current'} account access does not allow ${[...new Set(blocked)].join(', ')}. Ask an Admin to update your permissions or perform this change.`;
 }
 
 function buildFixRoundPrompt({
@@ -1089,7 +1099,12 @@ export async function runGoalLoop({
       }
 
       const preData = getLatestData();
-      const execResult = executeAiAction(actionToRun, preData);
+      const execResult = executeAiAction(
+        actionToRun,
+        preData,
+        permissions?.member || null,
+        true
+      );
       const alreadyMatched = /match what is already saved|nothing changed/i.test(
         String(execResult.summary || '')
       );

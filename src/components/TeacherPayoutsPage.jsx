@@ -17,6 +17,7 @@ import { normalize, prettyDate, todayISO } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
 import { getTeacherPayoutReport, sessionStudentName } from '../lib/syncEngine.js';
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, StatCard, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 
 const PAYOUT_SORTS = [
   { key: 'payableClasses', label: 'Conducted (Payable)', type: 'number', defaultDir: 'desc', getValue: (r) => r.payableClasses },
@@ -26,7 +27,7 @@ const PAYOUT_SORTS = [
   { key: 'name', label: 'Teacher', type: 'text', getValue: (r) => r.name },
 ];
 
-export function TeacherPayoutsPage({ data, go, setModal, onExportReport, askPrompt }) {
+export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQuickView, askPrompt }) {
   const currentMonth = todayISO().slice(0, 7);
   const [periodMode, setPeriodMode] = useState('month');
   const [month, setMonth] = useState(currentMonth);
@@ -400,16 +401,11 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, askProm
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         {go ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openTeacher(row);
-                            }}
-                            className="text-left text-sm font-bold text-ink underline-offset-2 hover:text-brand hover:underline"
-                          >
-                            {row.name}
-                          </button>
+                          <span className="text-sm font-bold text-ink" onClick={(e) => e.stopPropagation()}>
+                            <EntityHover kind="teacher" name={row.name} teacherId={row.teacherObj?.id || row.id} data={data} onOpen={onOpenQuickView || (() => openTeacher(row))}>
+                              {row.name}
+                            </EntityHover>
+                          </span>
                         ) : (
                           <b className="text-sm font-bold text-ink">{row.name}</b>
                         )}
@@ -453,8 +449,8 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, askProm
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full border-collapse text-left text-xs">
+            <div className="hidden overflow-hidden md:block">
+              <table className="w-full table-fixed border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                     <SortableTh label="Teacher" sortKey="name" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -474,16 +470,11 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, askProm
                         <tr className="hover:bg-pale/50">
                           <td className="px-4 py-3">
                             {go ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openTeacher(row);
-                                }}
-                                className="text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
-                                {row.name}
-                              </button>
+                              <span className="font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
+                                <EntityHover kind="teacher" name={row.name} teacherId={row.teacherObj?.id || row.id} data={data} onOpen={onOpenQuickView || (() => openTeacher(row))}>
+                                  {row.name}
+                                </EntityHover>
+                              </span>
                             ) : (
                               <b className="font-semibold text-ink">{row.name}</b>
                             )}

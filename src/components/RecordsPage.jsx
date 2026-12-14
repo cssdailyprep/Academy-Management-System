@@ -1,33 +1,50 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit3,
   ExternalLink,
   FileUp,
+  FlaskConical,
   GraduationCap,
+  GraduationCap as StudentIcon,
+  Link2,
   MoreHorizontal,
   PhoneCall,
   Plus,
   Search,
+  ShieldHalf,
   Sparkles,
   Trash2,
+  UserRound,
   Video,
   Wallet,
 } from 'lucide-react';
-import { TABLES, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import { TABLES, WEEKDAYS, fmtFee, fmtTime, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import {
+  DEMO_DATE_FILTERS,
+  buildDemoShareLink,
+  countDemosByDateFilter,
+  demoMatchesDateFilter,
+  demoMatchesStatusFilter,
+} from '../lib/demoFilters.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
-import { checkTeacherAvailability, getFollowUpPipeline } from '../lib/syncEngine.js';
+import { checkTeacherAvailability, getFollowUpPipeline, getTeacherStudentsAndClasses } from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { RecordDetail } from './RecordDetail.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import {
   Badge,
   Button,
   Card,
   CopyChip,
   EmptyState,
+  ModalShell,
   PageHeader,
   SortControl,
   SortableTh,
@@ -35,6 +52,121 @@ import {
 } from './ui.jsx';
 
 const PAGE_SIZE = 25;
+
+/**
+ * Teacher-count/subjects hover card. Rendered through a portal (fixed
+ * positioning) so the fixed-layout table cells (`overflow-hidden`) never
+ * clip it: opens on hover/focus after a short delay, above the row when
+ * there is no room below, and closes on scroll so it never detaches.
+ */
+function TeacherCellTip({ title, tip, children, label }) {
+  const anchorRef = useRef(null);
+  const timerRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0, flip: false });
+
+  const place = () => {
+    const el = anchorRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const cardW = Math.min(260, window.innerWidth - 24);
+    let left = rect.left;
+    if (left + cardW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - cardW - 12);
+    const flip = rect.bottom + 260 > window.innerHeight;
+    setPos({ top: flip ? rect.top : rect.bottom, left, flip });
+  };
+  const show = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => { place(); setOpen(true); }, 350);
+  };
+  const hide = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setOpen(false);
+  };
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <span
+        ref={anchorRef}
+        className="inline-flex max-w-full cursor-default items-center"
+        tabIndex={0}
+        aria-label={label}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+      >
+        {children}
+      </span>
+      {open && typeof document !== 'undefined' && createPortal(
+        <span
+          className="fixed z-[90] block w-[260px] max-w-[calc(100vw-24px)] rounded-xl border border-line bg-white p-3 shadow-2xl"
+          style={pos.flip ? { left: pos.left, bottom: `calc(100dvh - ${pos.top}px + 8px)` } : { left: pos.left, top: `${pos.top + 8}px` }}
+          role="tooltip"
+        >
+          <b className="block text-xs font-bold text-ink">{title}</b>
+          {tip}
+        </span>,
+        document.body
+      )}
+    </>
+  );
+}
+
+function loadRecordsViewState(table) {
+  try {
+    const raw = localStorage.getItem(`syb_records_view_${table}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRecordsViewState(table, state) {
+  try {
+    localStorage.setItem(`syb_records_view_${table}`, JSON.stringify(state));
+  } catch {
+    // localStorage may be unavailable
+  }
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the textarea fallback below.
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function getTableSortConfig(table) {
   switch (table) {
@@ -92,10 +224,10 @@ function getTableSortConfig(table) {
         primarySortKey: 'name',
         columns: [
           { key: 'dateTime', label: 'DATE & TIME', sortKey: 'dateTime', defaultDir: 'desc' },
+          { key: 'course', label: 'COURSE', sortKey: 'course' },
           { key: 'phone', label: 'PHONE / WHATSAPP', sortKey: 'phone' },
           { key: 'preference', label: 'PREFERENCE', sortKey: 'preference' },
           { key: 'teacher1', label: 'TEACHER 1 / RESPONSE', sortKey: 'teacher1' },
-          { key: 'teacher2', label: 'TEACHER 2', sortKey: 'teacher2' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
@@ -108,10 +240,10 @@ function getTableSortConfig(table) {
             tieBreakers: [{ type: 'time', getValue: (r) => r.time }],
           },
           { key: 'name', label: 'Student Name', type: 'text', getValue: (r) => r.name || r.id },
+          { key: 'course', label: 'Course', type: 'text', getValue: (r) => r.course },
           { key: 'phone', label: 'Phone', type: 'text', getValue: (r) => r.whatsapp || r.contact },
           { key: 'preference', label: 'Preference', type: 'text', getValue: (r) => r.teacherPreference },
           { key: 'teacher1', label: 'Teacher 1', type: 'text', getValue: (r) => r.backup1 || r.teacher },
-          { key: 'teacher2', label: 'Teacher 2', type: 'text', getValue: (r) => r.backup2 },
           { key: 'status', label: 'Status', type: 'text', getValue: (r) => r.status || 'Scheduled' },
           { key: 'id', label: 'ID', type: 'text', getValue: (r) => r.id },
         ],
@@ -141,14 +273,16 @@ function getTableSortConfig(table) {
         defaultSort: { key: 'name', dir: 'asc' },
         primarySortKey: 'name',
         columns: [
-          { key: 'id', label: 'STAFF ID', sortKey: 'id' },
+          { key: 'studentsCount', label: 'STUDENTS', sortKey: 'studentsCount', defaultDir: 'desc', getValue: (r) => r._studentsCount || 0 },
+          { key: 'classesCount', label: 'WEEKLY CLASSES', sortKey: 'classesCount', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
           { key: 'subjects', label: 'SUBJECTS', sortKey: 'subjects' },
           { key: 'zoom', label: 'ZOOM ACCOUNT', sortKey: 'zoom' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
           { key: 'name', label: 'Teacher Name', type: 'text', getValue: (r) => r.name || r.id },
-          { key: 'id', label: 'Staff ID', type: 'text', getValue: (r) => r.id },
+          { key: 'studentsCount', label: 'Assigned Students', type: 'number', defaultDir: 'desc', getValue: (r) => r._studentsCount || 0 },
+          { key: 'classesCount', label: 'Weekly Classes', type: 'number', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
           { key: 'subjects', label: 'Subjects', type: 'text', getValue: (r) => r.subjects },
           { key: 'zoom', label: 'Zoom Account', type: 'text', getValue: (r) => r.zoom },
           { key: 'status', label: 'Status', type: 'text', getValue: (r) => r.status || 'Active' },
@@ -246,31 +380,54 @@ export function RecordsPage({
   onBulkUpdate,
   go,
   askPrompt,
+  demoDateFilter = '',
+  onDemoDateFilterChange,
+  readOnly = false,
+  onNotify,
 }) {
   const cfg = TABLES[table];
   const { canEdit, canManageStaff, can, canEditTable } = usePermissions();
-  const canModifyTable = table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit);
-  const canDeleteInTable = table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit);
+  const canModifyTable = !readOnly && (table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit));
+  const canDeleteInTable = !readOnly && (table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit));
   const canManageBackups = can ? can('manageBackups') : canEdit;
   const Icon = cfg.icon;
   const sortCfg = useMemo(() => getTableSortConfig(table), [table]);
-  const [secondaryFilter, setSecondaryFilter] = useState('All');
-  const [courseFilter, setCourseFilter] = useState('All');
-  const [sort, setSort] = useState(() => getTableSortConfig(table).defaultSort);
-  const [pageIndex, setPageIndex] = useState(1);
+  const savedView = useMemo(() => loadRecordsViewState(table), [table]);
+  const [secondaryFilter, setSecondaryFilter] = useState(savedView?.secondaryFilter || 'All');
+  const [courseFilter, setCourseFilter] = useState(savedView?.courseFilter || 'All');
+  const [sort, setSort] = useState(
+    () =>
+      savedView?.sort?.key && sortCfg.options.some((o) => o.key === savedView.sort.key)
+        ? { key: savedView.sort.key, dir: savedView.sort.dir === 'desc' ? 'desc' : 'asc' }
+        : getTableSortConfig(table).defaultSort
+  );
+  const [pageIndex, setPageIndex] = useState(
+    () => (Number.isInteger(savedView?.pageIndex) && savedView.pageIndex > 0 ? savedView.pageIndex : 1)
+  );
+  const [pageSize, setPageSize] = useState(() =>
+    [10, 25, 50, 100].includes(savedView?.pageSize) ? savedView.pageSize : PAGE_SIZE
+  );
   const [selectedIds, setSelectedIds] = useState([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [internalDemoDateFilter, setInternalDemoDateFilter] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const activeDemoDateFilter = onDemoDateFilterChange ? demoDateFilter : internalDemoDateFilter;
+  const setActiveDemoDateFilter = (value) => {
+    if (onDemoDateFilterChange) onDemoDateFilterChange(value);
+    else setInternalDemoDateFilter(value);
+  };
 
   useEffect(() => {
-    setSecondaryFilter('All');
-    setCourseFilter('All');
-    setSort(getTableSortConfig(table).defaultSort);
-    setPageIndex(1);
     setSelectedIds([]);
   }, [table]);
 
   useEffect(() => {
+    saveRecordsViewState(table, { secondaryFilter, courseFilter, sort, pageIndex, pageSize });
+  }, [table, secondaryFilter, courseFilter, sort, pageIndex, pageSize]);
+
+  useEffect(() => {
     setPageIndex(1);
-  }, [query, filter, secondaryFilter, courseFilter, sort.key, sort.dir]);
+  }, [query, filter, activeDemoDateFilter]);
 
   const filters = useMemo(
     () => [
@@ -305,10 +462,19 @@ export function RecordsPage({
       return ['All', ...teachers];
     }
     if (table === 'zoom') {
-      return ['All', 'Admin', 'Teacher', 'Student', 'Test'];
+      return ['All', 'Student', 'Teacher', 'Admin', 'Test'];
     }
     return [];
   }, [table, rows]);
+
+  const zoomTypeCounts = useMemo(() => {
+    const counts = { Student: 0, Teacher: 0, Admin: 0, Test: 0 };
+    (Array.isArray(rows) ? rows : []).forEach((r) => {
+      const t = String(r.type || '').trim();
+      if (counts.hasOwnProperty(t)) counts[t] += 1;
+    });
+    return counts;
+  }, [rows]);
 
   const courseOptions = useMemo(() => {
     if (!['students', 'demos', 'leads', 'intake'].includes(table)) return [];
@@ -316,8 +482,25 @@ export function RecordsPage({
     return list.length ? ['All', ...list] : [];
   }, [table, rows]);
 
+  const demoDateCounts = useMemo(
+    () => (table === 'demos' ? countDemosByDateFilter(rows, filter) : null),
+    [table, rows, filter]
+  );
+
   const visible = useMemo(() => {
-    const safeRows = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
+    let safeRows = Array.isArray(rows) ? rows.filter((r) => r && typeof r === 'object') : [];
+    if (table === 'teachers' && data) {
+      safeRows = safeRows.map((r) => {
+        const detail = getTeacherStudentsAndClasses(r, data);
+        return {
+          ...r,
+          _studentsCount: detail.students.length,
+          _classesCount: detail.slots.length,
+          _teacherStudents: detail.students,
+          _teacherSlots: detail.slots,
+        };
+      });
+    }
     const filtered = safeRows
       .filter(
         (r) =>
@@ -336,20 +519,12 @@ export function RecordsPage({
           return String(r.rosterStatus || '').toLowerCase() === filter.toLowerCase();
         }
         if (table === 'demos') {
-          const cat =
-            r.viewCategory ||
-            (r.status === 'Cancelled'
-              ? 'Cancelled'
-              : r.enrollment === 'Enrolled'
-                ? 'Enrolled'
-                : r.status === 'Scheduled'
-                  ? 'Pending'
-                  : 'Past');
-          return cat.toLowerCase() === filter.toLowerCase();
+          return demoMatchesStatusFilter(r, filter);
         }
         const st = String(r.status || r.outcome || r.studentMark || '').toLowerCase();
         return st === filter.toLowerCase() || st.includes(filter.toLowerCase());
       })
+      .filter((r) => table !== 'demos' || demoMatchesDateFilter(r, activeDemoDateFilter))
       .filter((r) => {
         if (secondaryFilter === 'All') return true;
         if (table === 'students' || table === 'intake') {
@@ -364,19 +539,45 @@ export function RecordsPage({
       });
 
     return sortItems(filtered, sort, sortCfg.options);
-  }, [rows, query, filter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
+  }, [rows, data, query, filter, activeDemoDateFilter, secondaryFilter, courseFilter, table, sort, sortCfg.options]);
 
-  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
   const safePage = Math.min(pageIndex, totalPages);
   const pagedRows = useMemo(
-    () => visible.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [visible, safePage]
+    () => visible.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [visible, safePage, pageSize]
   );
+  const hasActiveFilters = Boolean(
+    query?.trim() ||
+      (filter && filter !== 'All') ||
+      secondaryFilter !== 'All' ||
+      courseFilter !== 'All' ||
+      activeDemoDateFilter
+  );
+  const clearAllFilters = () => {
+    setQuery('');
+    setFilter('All');
+    setSecondaryFilter('All');
+    setCourseFilter('All');
+    setActiveDemoDateFilter('');
+    setSort(getTableSortConfig(table).defaultSort);
+    setPageIndex(1);
+  };
 
   const selectedRow = selected ? rows.find((r) => r.id === selected.id) : null;
 
   const allOnPageSelected =
     pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id));
+
+  const quickTypeFilter =
+    table === 'zoom'
+      ? [
+          { value: 'Student', label: 'Students', icon: StudentIcon, count: zoomTypeCounts.Student },
+          { value: 'Teacher', label: 'Teachers', icon: UserRound, count: zoomTypeCounts.Teacher },
+          { value: 'Admin', label: 'Admin', icon: ShieldHalf, count: zoomTypeCounts.Admin },
+          { value: 'Test', label: 'Test', icon: FlaskConical, count: zoomTypeCounts.Test },
+        ]
+      : [];
 
   const toggleAllOnPage = () => {
     if (allOnPageSelected) {
@@ -398,6 +599,24 @@ export function RecordsPage({
     setSort((prev) => toggleSortState(prev, key, defaultDir));
   };
 
+  const copyCurrentDemoLink = async () => {
+    const url = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter: filter,
+      dateFilter: activeDemoDateFilter,
+      query,
+    });
+    const ok = await copyTextToClipboard(url);
+    setCopiedLink(ok);
+    if (ok) {
+      onNotify?.('Demo link copied — it opens with the same filters and works without sign-in (view only).');
+    } else {
+      onNotify?.(`Copy this demo link: ${url}`);
+    }
+    window.setTimeout(() => setCopiedLink(false), 1800);
+  };
+
   const renderCells = (row) => {
     if (table === 'intake') {
       return [
@@ -408,7 +627,7 @@ export function RecordsPage({
           {row.course || '—'}
         </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        row.teacher || <span key="t" className="text-muted">Unassigned</span>,
+        <span key="t" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
         <Badge key="pay" status={row.payment || 'Pending'}>
           {row.payment || 'Pending'}
         </Badge>,
@@ -434,9 +653,9 @@ export function RecordsPage({
     }
     if (table === 'students') {
       return [
-        row.course || '—',
-        row.teacher || 'Unassigned',
-        <div key="ph" className="space-y-1">
+        <span key="crs" className="block truncate" title={row.course || ''}>{row.course || '—'}</span>,
+        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
+        <div key="ph" className="min-w-0 space-y-1">
           <CopyChip value={row.whatsapp || row.contact} />
           {row.email ? <CopyChip value={row.email} /> : null}
         </div>,
@@ -463,24 +682,26 @@ export function RecordsPage({
           <div className="font-medium text-ink">{prettyDate(row.date)}</div>
           <TimeTag t={row.time} compact />
         </div>,
+        <span key="crs" className="block max-w-[180px] truncate font-medium text-ink" title={row.course || ''}>
+          {row.course || '—'}
+        </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
         <span key="pref" className="block max-w-[150px] truncate text-muted" title={row.teacherPreference || ''}>
           {row.teacherPreference || '—'}
         </span>,
-        <div key="t1" className="space-y-0.5">
-          <div className="flex items-center gap-1.5">
-            <span>{t1 || '—'}</span>
+        <div key="t1" className="min-w-0 space-y-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate" title={t1 || ''}>{t1 || '—'}</span>
             {avail && !avail.available && (
-              <Badge status="Conflict" className="px-1.5 py-0 text-[10px]">
+              <Badge status="Conflict" className="shrink-0 px-1.5 py-0 text-[10px]">
                 Conflict
               </Badge>
             )}
           </div>
           {row.response1 && (
-            <span className="block text-[10px] text-muted">{row.response1}</span>
+            <span className="block truncate text-[10px] text-muted" title={row.response1}>{row.response1}</span>
           )}
         </div>,
-        row.backup2 || '—',
         <div key="st" className="flex flex-wrap items-center gap-1">
           <Badge status={row.status}>{row.status || 'Scheduled'}</Badge>
           {row.enrollment === 'Enrolled' && <Badge status="Enrolled">Enrolled</Badge>}
@@ -493,17 +714,91 @@ export function RecordsPage({
           {row.course || '—'}
         </span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        row.source || '—',
+        <span key="src" className="block truncate" title={row.source || ''}>{row.source || '—'}</span>,
         <Badge key="st" status={row.status}>
           {row.status || 'New'}
         </Badge>,
       ];
     }
     if (table === 'teachers') {
+      const tStudents = Array.isArray(row._teacherStudents) ? row._teacherStudents : [];
+      const tSlots = Array.isArray(row._teacherSlots) ? row._teacherSlots : [];
+      const slotsByDay = WEEKDAYS.map((day) => ({ day, slots: tSlots.filter((sl) => sl.weekday === day) })).filter((g) => g.slots.length);
       return [
-        row.id,
-        row.subjects || '—',
-        row.zoom || '—',
+        <TeacherCellTip
+          key="sc"
+          title={`Assigned students (${tStudents.length})`}
+          label={tStudents.length ? `Assigned students: ${tStudents.map((s) => s.name).join(', ')}` : 'No assigned students yet'}
+          tip={
+            <>
+              {tStudents.length === 0 ? (
+                <span className="mt-1 block text-[11px] leading-relaxed text-muted">No students assigned yet. They appear here when enrolled with this teacher or in their weekly classes.</span>
+              ) : (
+                <span className="mt-1.5 block max-h-48 space-y-1 overflow-y-auto overscroll-contain">
+                  {tStudents.map((st) => (
+                    <span key={st.id || st.name} className="flex items-center gap-1.5 text-[11px] text-ink/85">
+                      <span className="min-w-0 flex-1 truncate font-medium" title={st.name}>{st.name}</span>
+                      {st.course ? <span className="shrink-0 truncate text-muted" title={st.course}>{st.course}</span> : null}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <span className="mt-2 block border-t border-line pt-1.5 text-[10px] font-semibold text-brand">Open teacher for full details</span>
+            </>
+          }
+        >
+          <b className="font-semibold text-ink">{typeof row._studentsCount === 'number' ? row._studentsCount : 0}</b>
+        </TeacherCellTip>,
+        <TeacherCellTip
+          key="cc"
+          title={`Weekly classes (${tSlots.length})`}
+          label={tSlots.length ? `Weekly classes: ${tSlots.map((sl) => `${sl.studentDisplayName || sl.studentName} ${sl.weekday || ''} ${sl.time || ''}`.trim()).join(', ')}` : 'No weekly classes yet'}
+          tip={
+            tSlots.length === 0 ? (
+              <span className="mt-1 block text-[11px] leading-relaxed text-muted">No weekly classes yet. Classes appear here from the weekly schedule.</span>
+            ) : (
+              <span className="mt-1.5 block max-h-56 space-y-2 overflow-y-auto overscroll-contain">
+                {slotsByDay.map(({ day, slots: daySlots }) => (
+                  <span key={day} className="block">
+                    <span className="block text-[10px] font-bold uppercase tracking-wide text-muted">{day}</span>
+                    <span className="mt-0.5 block space-y-0.5">
+                      {daySlots.map((sl) => (
+                        <span key={sl.id} className="flex items-center justify-between gap-2 text-[11px] text-ink/85">
+                          <span className="min-w-0 truncate font-medium" title={sl.studentDisplayName || sl.studentName || ''}>{sl.studentDisplayName || sl.studentName || 'Student'}</span>
+                          <span className="shrink-0 text-brand-2">{fmtTime(sl.time)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </span>
+                ))}
+              </span>
+            )
+          }
+        >
+          <b className="font-semibold text-ink">{typeof row._classesCount === 'number' ? row._classesCount : 0}</b>
+        </TeacherCellTip>,
+        row.subjects ? (
+          <TeacherCellTip
+            key="subj"
+            title="Can teach"
+            label={`Teaches: ${row.subjects}`}
+            tip={
+              <>
+                <span className="mt-1.5 flex flex-wrap gap-1">
+                  {String(row.subjects).split(',').map((s) => s.trim()).filter(Boolean).map((subj) => (
+                    <span key={subj} className="rounded-md bg-mint px-1.5 py-0.5 text-[11px] font-semibold text-brand">{subj}</span>
+                  ))}
+                </span>
+                {row.languages ? <span className="mt-2 block text-[11px] text-muted">Languages: {row.languages}</span> : null}
+              </>
+            }
+          >
+            <span className="block max-w-full truncate" title={row.subjects}>{row.subjects}</span>
+          </TeacherCellTip>
+        ) : (
+          <span key="subj" className="block truncate text-muted">—</span>
+        ),
+        row.zoom ? <CopyChip key="zoom" value={row.zoom} /> : '—',
         <Badge key="st" status={row.status}>
           {row.status || 'Active'}
         </Badge>,
@@ -513,7 +808,7 @@ export function RecordsPage({
       return [
         prettyDate(row.date),
         <TimeTag key="tm" t={row.time} />,
-        row.teacher || '—',
+        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || '—'}</span>,
         <Badge key="sm" status={row.studentMark || 'Pending'}>
           {row.studentMark || 'Pending'}
         </Badge>,
@@ -526,15 +821,15 @@ export function RecordsPage({
       return [
         row.type || '—',
         <CopyChip key="email" value={row.id} />,
-        row.meeting || '—',
+        <span key="meet" className="block truncate" title={row.meeting || ''}>{row.meeting || '—'}</span>,
         <Badge key="st" status={row.status}>
           {row.status || '—'}
         </Badge>,
       ];
     }
     return [
-      row.email || '—',
-      row.role || '—',
+      row.email ? <CopyChip key="email" value={row.email} /> : '—',
+      <span key="role" className="block truncate" title={row.role || ''}>{row.role || '—'}</span>,
       <Badge key="st" status={row.status}>
         {row.status || 'Active'}
       </Badge>,
@@ -562,17 +857,19 @@ export function RecordsPage({
         }
         action={
           <>
-            <Button
-              variant="soft"
-              onClick={() =>
-                askPrompt(
-                  `Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`
-                )
-              }
-            >
-              <Sparkles size={14} /> Ask Assistant
-            </Button>
-            {table !== 'users' && (
+            {!readOnly && (
+              <Button
+                variant="soft"
+                onClick={() =>
+                  askPrompt(
+                    `Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`
+                  )
+                }
+              >
+                <Sparkles size={14} /> Ask Assistant
+              </Button>
+            )}
+            {table !== 'users' && !readOnly && (
               <>
                 <Button variant="secondary" onClick={() => exportTable(table)}>
                   <ArrowDownToLine size={14} /> Export
@@ -583,6 +880,16 @@ export function RecordsPage({
                   </Button>
                 )}
               </>
+            )}
+            {table === 'demos' && (
+              <Button
+                variant="secondary"
+                title="Copy a link that opens these demos with the same filters — no sign-in needed to view"
+                onClick={() => { void copyCurrentDemoLink(); }}
+              >
+                {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
+                {copiedLink ? 'Link copied' : 'Copy Demo Link'}
+              </Button>
             )}
             {canModifyTable && (
               <Button
@@ -621,14 +928,46 @@ export function RecordsPage({
         </div>
       )}
 
-      <div
-        className={`grid items-start gap-4 ${
-          selectedRow ? 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px]' : 'grid-cols-1'
-        }`}
-      >
+      {table === 'zoom' && (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Quick filter Zoom accounts by type">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Show</span>
+          <button
+            type="button"
+            onClick={() => setSecondaryFilter('All')}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+              secondaryFilter === 'All'
+                ? 'bg-mint text-brand'
+                : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+            }`}
+          >
+            All ({rows.length})
+          </button>
+          {quickTypeFilter.map(({ value, label, icon: IconCmp, count }) => {
+            const active = secondaryFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSecondaryFilter(active ? 'All' : value)}
+                aria-pressed={active}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-brand text-white shadow-xs'
+                    : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                }`}
+              >
+                <IconCmp size={13} />
+                {label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-4">
         <Card className="min-w-0 overflow-hidden">
           {/* Filter + Search Bar */}
-          <div className="flex flex-col gap-3 border-b border-line px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-1">
               {filters.map((f) => (
                 <button
@@ -651,8 +990,48 @@ export function RecordsPage({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {secondaryOptions.length > 0 && (
+            {table === 'demos' && (
+              <span className="hidden h-5 w-px bg-line xl:block" aria-hidden="true" />
+            )}
+
+            <div className="ml-auto flex max-sm:ml-0 max-sm:w-full flex-wrap items-center gap-2">
+              {table === 'demos' && (
+                <>
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveDemoDateFilter('')}
+                    aria-pressed={!activeDemoDateFilter}
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      !activeDemoDateFilter
+                        ? 'bg-brand text-white shadow-xs'
+                        : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                    }`}
+                  >
+                    All dates ({demoDateCounts?.All ?? 0})
+                  </button>
+                  {DEMO_DATE_FILTERS.map((f) => {
+                    const active = activeDemoDateFilter === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        type="button"
+                        onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
+                        aria-pressed={active}
+                        className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                          active
+                            ? 'bg-brand text-white shadow-xs'
+                            : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                        }`}
+                      >
+                        {f.label} ({demoDateCounts?.[f.value] ?? 0})
+                      </button>
+                    );
+                  })}
+                  <span className="hidden h-5 w-px bg-line 2xl:block" aria-hidden="true" />
+                </>
+              )}
+              {table !== 'zoom' && secondaryOptions.length > 0 && (
                 <select
                   value={secondaryFilter}
                   onChange={(e) => setSecondaryFilter(e.target.value)}
@@ -676,7 +1055,7 @@ export function RecordsPage({
                 <select
                   value={courseFilter}
                   onChange={(e) => setCourseFilter(e.target.value)}
-                  className="h-8 max-w-[160px] rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2"
+                  className={`h-8 rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2 ${table === 'demos' ? 'max-w-[130px]' : 'max-w-[160px]'}`}
                 >
                   {courseOptions.map((opt) => (
                     <option key={opt} value={opt}>
@@ -688,15 +1067,32 @@ export function RecordsPage({
 
               <SortControl options={sortCfg.options} sort={sort} onChange={setSort} />
 
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="inline-flex h-8 items-center rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
+                  aria-label="Clear all filters"
+                  title="Clear all filters"
+                >
+                  Clear filters
+                </button>
+              )}
+
               <div className="flex h-8 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 sm:flex-none">
                 <Search size={14} className="text-muted" />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={`Search ${cfg.title.toLowerCase()}…`}
-                  className="w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted sm:w-44"
+                  className={`w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted ${table === 'demos' ? 'sm:w-32' : 'sm:w-44'}`}
                 />
               </div>
+              {table === 'demos' && (
+                <span className="hidden whitespace-nowrap text-[11px] text-muted min-[1800px]:inline">
+                  The copied link opens with this view — no sign-in needed.
+                </span>
+              )}
             </div>
           </div>
 
@@ -787,12 +1183,9 @@ export function RecordsPage({
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      onBulkDelete(table, selectedIds);
-                      setSelectedIds([]);
-                    }}
+                    onClick={() => setConfirmBulkDelete(true)}
                   >
-                    <Trash2 size={13} /> Delete selected
+                    <Trash2 size={13} /> Delete selected ({selectedIds.length})
                   </Button>
                 )}
                 <button
@@ -812,7 +1205,9 @@ export function RecordsPage({
               icon={Icon}
               title={`No ${cfg.title.toLowerCase()} found`}
               sub={
-                rows.length
+                table === 'demos' && activeDemoDateFilter
+                  ? `No ${activeDemoDateFilter.toLowerCase()} demos match your filters.`
+                  : rows.length
                   ? 'Try adjusting your search or filters.'
                   : 'Add your first item or import a spreadsheet.'
               }
@@ -839,8 +1234,8 @@ export function RecordsPage({
                   return (
                     <div
                       key={row.id}
-                      onClick={() => setSelected(row)}
-                      className={`cursor-pointer space-y-2 p-4 transition ${
+                      onClick={() => { if (!readOnly) setSelected(row); }}
+                      className={`${readOnly ? 'cursor-default' : 'cursor-pointer'} space-y-2 p-4 transition ${
                         active ? 'bg-mint/40' : 'hover:bg-pale/60'
                       }`}
                     >
@@ -850,8 +1245,23 @@ export function RecordsPage({
                             {String(name)[0]?.toUpperCase()}
                           </div>
                           <div className="min-w-0">
-                            <b className="block truncate text-sm font-bold text-ink">{name}</b>
-                            <small className="text-[11px] text-muted">{row.id}</small>
+                            <b className="block truncate text-sm font-bold text-ink">
+                              {['students', 'demos', 'teachers'].includes(table) ? (
+                                <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
+                                  {name}
+                                </EntityHover>
+                              ) : (
+                                name
+                              )}
+                            </b>
+                            {table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? (
+                              <small className="block text-[11px] font-semibold text-gold">Needs check</small>
+                            ) : null}
+                            {table === 'teachers' && (
+                              <small className="text-[11px] text-muted">
+                                {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
+                              </small>
+                            )}
                           </div>
                         </div>
                         <Badge status={row.status || row.studentMark || 'Active'}>
@@ -861,6 +1271,7 @@ export function RecordsPage({
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                         {row.course && <span>{row.course}</span>}
                         {row.teacher && <span>Teacher: {row.teacher}</span>}
+                        {table === 'teachers' && row.subjects && <span>{row.subjects}</span>}
                         {table === 'students' && (row.payment || row.fee) && (
                           <span>
                             {row.payment || '—'}
@@ -876,9 +1287,9 @@ export function RecordsPage({
                 })}
               </div>
 
-              {/* Desktop Table */}
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full border-collapse text-left text-xs">
+              {/* Desktop Table — fixed layout, cells truncate (title/copy) instead of scrolling sideways */}
+              <div className="hidden overflow-hidden md:block">
+                <table className="w-full table-fixed border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                       <th className="w-10 px-4 py-3">
@@ -886,6 +1297,7 @@ export function RecordsPage({
                           type="checkbox"
                           checked={allOnPageSelected}
                           onChange={toggleAllOnPage}
+                          disabled={readOnly}
                           className="size-3.5 accent-brand"
                         />
                       </th>
@@ -921,8 +1333,8 @@ export function RecordsPage({
                       return (
                         <tr
                           key={row.id}
-                          onClick={() => setSelected(row)}
-                          className={`cursor-pointer transition ${
+                          onClick={() => { if (!readOnly) setSelected(row); }}
+                          className={`${readOnly ? 'cursor-default' : 'cursor-pointer'} transition ${
                             active ? 'bg-mint/45' : 'hover:bg-pale/60'
                           }`}
                         >
@@ -931,6 +1343,7 @@ export function RecordsPage({
                               type="checkbox"
                               checked={selectedIds.includes(row.id)}
                               onChange={() => toggleOne(row.id)}
+                              disabled={readOnly}
                               className="size-3.5 accent-brand"
                             />
                           </td>
@@ -941,18 +1354,28 @@ export function RecordsPage({
                               </div>
                               <div className="min-w-0">
                                 <b className="block max-w-[165px] truncate font-semibold text-ink">
-                                  {name}
+                                  {['students', 'demos', 'teachers'].includes(table) ? (
+                                    <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
+                                      <span className="block truncate">{name}</span>
+                                    </EntityHover>
+                                  ) : (
+                                    name
+                                  )}
                                 </b>
-                                <small className="block text-[10px] text-muted">
-                                  {row.id}
-                                  {row.roll ? ` · ${row.roll}` : ''}
-                                  {table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? ' · Needs check' : ''}
-                                </small>
+                                {table === 'teachers' ? (
+                                  <small className="block text-[10px] text-muted">
+                                    {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
+                                  </small>
+                                ) : table === 'students' && row.status === 'Enrolled' && (row.payment === 'Due' || !row.teacher || !row.time) ? (
+                                  <small className="block text-[10px] font-semibold text-gold">Needs check</small>
+                                ) : table === 'demos' && row.age ? (
+                                  <small className="block text-[10px] text-muted">{String(row.age).trim()} years old</small>
+                                ) : null}
                               </div>
                             </div>
                           </td>
                           {renderCells(row).map((cell, ci) => (
-                            <td key={ci} className="whitespace-nowrap px-3 py-3 text-ink/85">
+                            <td key={ci} className="max-w-0 overflow-hidden px-3 py-3 text-ink/85">
                               {cell}
                             </td>
                           ))}
@@ -1037,14 +1460,16 @@ export function RecordsPage({
                                   <Edit3 size={12} />
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => setSelected(row)}
-                                className="grid size-7 place-items-center rounded-lg border-0 bg-transparent text-muted hover:bg-pale hover:text-ink"
-                                aria-label="View details"
-                              >
-                                <MoreHorizontal size={16} />
-                              </button>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelected(row)}
+                                  className="grid size-7 place-items-center rounded-lg border-0 bg-transparent text-muted hover:bg-pale hover:text-ink"
+                                  aria-label="View details"
+                                >
+                                  <MoreHorizontal size={16} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1058,9 +1483,29 @@ export function RecordsPage({
 
           {/* Pagination Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-xs text-muted">
-            <span>
-              Showing <b className="text-ink">{pagedRows.length}</b> of{' '}
-              <b className="text-ink">{visible.length}</b> matching ({rows.length} total)
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                Showing <b className="text-ink">{pagedRows.length}</b> of{' '}
+                <b className="text-ink">{visible.length}</b> matching ({rows.length} total)
+              </span>
+              <label className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted">Per page</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value) || PAGE_SIZE);
+                    setPageIndex(1);
+                  }}
+                  aria-label="Rows per page"
+                  className="h-7 rounded-md border border-line bg-white px-1.5 text-[11px] font-semibold text-ink outline-0 focus:border-brand-2 focus:ring-2 focus:ring-mint"
+                >
+                  {[10, 25, 50, 100].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -1087,6 +1532,37 @@ export function RecordsPage({
             </div>
           </div>
         </Card>
+
+        {confirmBulkDelete && (
+          <ModalShell
+            eyebrow="CONFIRM DELETE"
+            title={`Delete ${selectedIds.length} selected item${selectedIds.length === 1 ? '' : 's'}?`}
+            sub="Ye action foran apply ho jayega — Undo se wapas aa sakta hai."
+            onClose={() => setConfirmBulkDelete(false)}
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setConfirmBulkDelete(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    onBulkDelete(table, selectedIds);
+                    setSelectedIds([]);
+                    setConfirmBulkDelete(false);
+                  }}
+                >
+                  <Trash2 size={14} /> Delete {selectedIds.length} item{selectedIds.length === 1 ? '' : 's'}
+                </Button>
+              </>
+            }
+          >
+            <p className="text-xs leading-relaxed text-muted">
+              Selected {cfg.singular.toLowerCase()}s permanently remove ho jayenge aur tamam linked views (schedule,
+              attendance, tasks) se bhi hat jayenge. Ghalti ho to toast mein Undo dabayein.
+            </p>
+          </ModalShell>
+        )}
 
         {selectedRow && (
           <RecordDetail

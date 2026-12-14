@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Columns2,
   Copy,
   CreditCard,
@@ -478,6 +479,8 @@ export function ChatPanel({
   onRegenerate,
   onEditUserMessage,
   onClose,
+  minimized = false,
+  onToggleMinimize,
   data,
   currentPage,
   selectedRecord,
@@ -492,6 +495,7 @@ export function ChatPanel({
   member,
   isAdmin,
   canApplyActions = true,
+  accessLabel = '',
 }) {
   const [layoutSize, setLayoutSize] = useState(() => {
     try {
@@ -522,7 +526,7 @@ export function ChatPanel({
     };
   }, []);
 
-  useBodyScrollLock(layoutSize === 'full' || isMobileViewport);
+  useBodyScrollLock(!minimized && (layoutSize === 'full' || isMobileViewport));
 
   const feedRef = useRef(null);
   const inputRef = useRef(null);
@@ -906,7 +910,9 @@ export function ChatPanel({
   const isCompact = layoutSize === 'compact';
 
   const containerSizeClass =
-    layoutSize === 'full'
+    minimized
+      ? 'inset-x-3 bottom-[4.5rem] h-14 sm:inset-auto sm:bottom-4 sm:right-4 sm:h-14 sm:w-[min(440px,calc(100vw-32px))] sm:rounded-2xl lg:bottom-5 lg:right-5'
+      : layoutSize === 'full'
       ? 'inset-0 h-[100dvh] sm:inset-4 sm:h-auto sm:rounded-2xl'
       : layoutSize === 'wide'
         ? 'inset-0 h-[100dvh] sm:inset-auto sm:bottom-4 sm:right-4 sm:h-[min(740px,calc(100dvh-32px))] sm:w-[min(860px,calc(100vw-32px))] sm:rounded-2xl'
@@ -1155,18 +1161,33 @@ export function ChatPanel({
             )}
           </div>
 
+          {/* Minimize / Restore */}
+          {onToggleMinimize && (
+            <button
+              type="button"
+              onClick={onToggleMinimize}
+              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
+              aria-label={minimized ? 'Restore SYB Agent' : 'Minimize SYB Agent'}
+              title={minimized ? 'Restore' : 'Minimize'}
+            >
+              {minimized ? <ChevronUp size={17} /> : <span className="block h-0.5 w-3.5 rounded bg-current" />}
+            </button>
+          )}
+
           {/* Close */}
           <button
             type="button"
             onClick={onClose}
             className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
             aria-label="Close SYB Agent"
+            title="Close"
           >
             <X size={17} />
           </button>
         </div>
       </header>
 
+      {!minimized && (<>
       {/* Main Content Area: Welcome Canvas or Conversation Feed */}
       <div className="relative min-h-0 flex-1 overflow-hidden bg-pale/40">
         <div
@@ -1271,7 +1292,7 @@ export function ChatPanel({
                   <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                     {!canApplyActions && (
                       <span className="mr-auto text-[11px] font-medium text-danger">
-                        Sign in with an authorized account to apply changes.
+                        {accessLabel || 'Sign in with an authorized account to apply changes.'}
                       </span>
                     )}
                     <button
@@ -1362,7 +1383,11 @@ export function ChatPanel({
                 <span>Goal Mode</span>
               </span>
               <span className="font-medium text-brand/80">
-                {canApplyActions ? 'Auto-retries & verifies until done' : 'Read-only · Sign in to save'}
+                {canApplyActions
+                  ? 'Auto-retries & verifies until done'
+                  : member?.isGuest
+                    ? 'Read-only · Sign in to save'
+                    : `Read-only for ${member?.role || 'your'} role`}
               </span>
             </div>
           )}
@@ -1501,6 +1526,7 @@ export function ChatPanel({
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 }

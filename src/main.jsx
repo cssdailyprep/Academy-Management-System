@@ -6,11 +6,13 @@ import {
   AlertTriangle,
   Bell,
   Bot,
+  CalendarDays as CalendarDaysIcon,
   MessageCircle,
   BookOpen,
   BookOpenText,
   CalendarDays,
   CalendarRange,
+  Check,
   CheckSquare,
   ChevronRight,
   ClipboardList,
@@ -22,6 +24,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   Link,
+  Link2,
   ListChecks,
   LoaderCircle,
   Lock,
@@ -49,8 +52,19 @@ import {
   genId,
   normalize,
   prettyDate,
+  shiftDate,
   todayISO,
 } from './lib/constants.js';
+import {
+  DEMO_DATE_FILTERS,
+  buildDemoShareLink,
+  demoMatchesDateFilter,
+  demoMatchesStatusFilter,
+  normalizeDemoDateFilter,
+  parseDemoHash,
+  readDemoLinkFromLocation,
+} from './lib/demoFilters.js';
+import { toDemoViewRow } from './lib/demoView.js';
 import {
   addTaskChecklistItem,
   approveReviewSlot,
@@ -112,6 +126,7 @@ import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
 import { CoursesPage } from './components/CoursesPage.jsx';
 import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
 import { RecordsPage } from './components/RecordsPage.jsx';
+import { RecordDetail } from './components/RecordDetail.jsx';
 import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
 import { SettingsPage } from './components/SettingsPage.jsx';
 import { StaffAccessPage, StaffAccountModal } from './components/StaffAccessPage.jsx';
@@ -134,17 +149,22 @@ import {
   reconcileZoomEvents,
   removeZoomMeeting,
   sendWhatsAppMessage,
+  setZoomAccessTokenProvider,
 } from './lib/zoom.js';
-import { Toast, useBodyScrollLock } from './components/ui.jsx';
+import { Button, ModalShell, TableSkeleton, Toast, ToastStack, useBodyScrollLock } from './components/ui.jsx';
 import {
+  PAGE_PERMISSION_MAP,
   PermissionsProvider,
   TABLE_PERMISSION_MAP,
+  blockedAiActions,
   canEditData,
   canEditTable,
   canManageStaff,
+  canMemberViewPage,
   canRemoveMember,
   canViewAllHistories,
   hasMemberPermission,
+  permissionLabel,
   resolveMember,
 } from './lib/permissions.js';
 import {
@@ -165,6 +185,254 @@ function readStore() {
     // Fall back to seed
   }
   return { data: hydrateAndRepairData(seed), mode: 'local' };
+}
+
+async function copyToClipboard(text) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the textarea fallback below.
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// Horoscope-free view-only shell used for signed-out demo links. It must
+// never offer editing: every control here is read-only by construction.
+function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, statusFilter, onStatusFilterChange, query, onQueryChange, loading, error, onRetry, onSignIn }) {
+  const [copied, setCopied] = useState(false);
+  const tomorrow = shiftDate(today, 1);
+  const statusCounts = useMemo(() => {
+    const counts = { All: 0, Pending: 0, Past: 0, Enrolled: 0, Cancelled: 0 };
+    for (const d of demos || []) {
+      counts.All += 1;
+      for (const s of ['Pending', 'Past', 'Enrolled', 'Cancelled']) {
+        if (demoMatchesStatusFilter(d, s)) counts[s] += 1;
+      }
+    }
+    return counts;
+  }, [demos]);
+  const dateCounts = useMemo(() => {
+    const counts = { All: 0, Today: 0, Tomorrow: 0, Upcoming: 0 };
+    for (const d of demos || []) {
+      if (!demoMatchesStatusFilter(d, statusFilter)) continue;
+      counts.All += 1;
+      if (demoMatchesDateFilter(d, 'Today', today)) counts.Today += 1;
+      if (demoMatchesDateFilter(d, 'Tomorrow', today)) counts.Tomorrow += 1;
+      if (demoMatchesDateFilter(d, 'Upcoming', today)) counts.Upcoming += 1;
+    }
+    return counts;
+  }, [demos, statusFilter, today]);
+  const visible = useMemo(
+    () =>
+      (demos || [])
+        .filter((d) => demoMatchesStatusFilter(d, statusFilter))
+        .filter((d) => demoMatchesDateFilter(d, dateFilter, today))
+        .filter(
+          (d) =>
+            !query.trim() ||
+            [d.name, d.course, d.teacher, d.backup1, d.teacherPreference, d.id]
+              .filter(Boolean)
+              .some((v) => String(v).toLowerCase().includes(query.trim().toLowerCase()))
+        )
+        .sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`)),
+    [demos, statusFilter, dateFilter, today, query]
+  );
+  const copyLink = async () => {
+    const url = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter,
+      dateFilter,
+      query,
+    });
+    const ok = await copyToClipboard(url);
+    setCopied(ok);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+  const title = dateFilter === 'Today' ? "Today's Demos" : dateFilter === 'Tomorrow' ? "Tomorrow's Demos" : dateFilter === 'Upcoming' ? 'Upcoming Demos' : 'Demos';
+  return (
+    <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-6 sm:px-6">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="size-10 rounded-xl object-contain" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-bold uppercase tracking-[1.6px] text-muted">SYB Hedayat Academy Desk</p>
+          <h1 className="font-display text-xl font-extrabold text-ink">{title}</h1>
+          <p className="text-xs text-muted">
+            View only — no sign-in needed. {prettyDate(today)} PKT
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => { void copyLink(); }}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-white px-3 text-xs font-semibold text-ink transition hover:border-brand/30 hover:bg-pale"
+        >
+          {copied ? <Check size={14} /> : <Link2 size={14} />} {copied ? 'Link copied' : 'Copy this view link'}
+        </button>
+        {onSignIn && (
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white transition hover:bg-brand-2"
+          >
+            <LogIn size={14} /> Sign in
+          </button>
+        )}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Filter demos by date">
+        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+        <button
+          type="button"
+          onClick={() => onDateFilterChange('')}
+          aria-pressed={!dateFilter}
+          className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${!dateFilter ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+        >
+          All dates ({dateCounts.All})
+        </button>
+        {DEMO_DATE_FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            onClick={() => onDateFilterChange(dateFilter === f.value ? '' : f.value)}
+            aria-pressed={dateFilter === f.value}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${dateFilter === f.value ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+          >
+            {f.label} ({dateCounts[f.value]})
+          </button>
+        ))}
+        <div className="ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5">
+          <Search size={14} className="text-muted" />
+          <input
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            placeholder="Search demos…"
+            className="w-36 bg-transparent text-xs text-ink outline-0 placeholder:text-muted"
+          />
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-1" aria-label="Filter demos by status">
+        {['All', 'Pending', 'Past', 'Enrolled', 'Cancelled'].map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => onStatusFilterChange(s)}
+            aria-pressed={statusFilter === s}
+            className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand' : 'text-muted hover:bg-pale hover:text-ink'}`}
+          >
+            {s === 'All' ? `All (${statusCounts.All})` : `${s} (${statusCounts[s]})`}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="rounded-xl border border-line bg-white">
+          <div className="flex items-center gap-2 px-4 pt-4 text-xs text-muted">
+            <LoaderCircle className="animate-spin text-brand" size={16} /> Loading demos…
+          </div>
+          <TableSkeleton rows={6} cols={4} />
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-danger/20 bg-danger/10 px-4 py-8 text-center">
+          <p className="text-sm font-semibold text-danger">These demos could not be loaded</p>
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">{error}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-4 inline-flex h-9 items-center rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-2"
+          >
+            Try again
+          </button>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="rounded-xl border border-line bg-white px-6 py-14 text-center">
+          <CalendarDaysIcon size={28} className="mx-auto text-muted" />
+          <p className="mt-3 font-display text-sm font-bold text-ink">No demos found</p>
+          <p className="mt-1 text-xs text-muted">
+            {dateFilter === 'Today'
+              ? `There are no demos on ${prettyDate(today)} with these filters.`
+              : dateFilter === 'Tomorrow'
+                ? `There are no demos on ${prettyDate(tomorrow)} with these filters.`
+                : dateFilter === 'Upcoming'
+                  ? `There are no upcoming demos after ${prettyDate(today)} with these filters.`
+                  : 'Try a different date, status, or search.'}
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)]">
+          <div className="divide-y divide-line md:hidden">
+            {visible.map((d) => (
+              <div key={d.id || `${d.name}-${d.date}-${d.time}`} className="space-y-1.5 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <b className="text-sm font-bold text-ink">{d.name || 'Demo'}</b>
+                  <span className="rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
+                </div>
+                <p className="text-xs text-muted">
+                  {prettyDate(d.date)}{d.time ? ` · ${d.time}` : ''}
+                </p>
+                <p className="text-xs text-ink/80">
+                  {d.course || 'Course TBD'} · Teacher: {d.teacher || d.backup1 || 'Unassigned'}
+                </p>
+                {(d.contact || d.whatsapp) && <p className="text-xs text-muted">{d.whatsapp || d.contact}</p>}
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-hidden md:block">
+            <table className="w-full table-fixed border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
+                  <th className="px-4 py-3">Student</th>
+                  <th className="px-3 py-3">Date & Time</th>
+                  <th className="px-3 py-3">Course</th>
+                  <th className="px-3 py-3">Teacher</th>
+                  <th className="px-3 py-3">Phone / WhatsApp</th>
+                  <th className="px-3 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {visible.map((d) => (
+                  <tr key={d.id || `${d.name}-${d.date}-${d.time}`} className="hover:bg-pale/60">
+                    <td className="px-4 py-3 font-semibold text-ink">{d.name || 'Demo'}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-ink/85">
+                      {prettyDate(d.date)}{d.time ? <span className="block text-[11px] text-muted">{d.time} PKT</span> : null}
+                    </td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.course || ''}>{d.course || '—'}</span></td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.teacher || d.backup1 || ''}>{d.teacher || d.backup1 || 'Unassigned'}</span></td>
+                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.whatsapp || d.contact || ''}>{d.whatsapp || d.contact || '—'}</span></td>
+                    <td className="px-3 py-3">
+                      <span className="inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
+                      {d.enrollment === 'Enrolled' && (
+                        <span className="ml-1 inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">Enrolled</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="border-t border-line px-4 py-3 text-xs text-muted">
+            Showing <b className="text-ink">{visible.length}</b> demo{visible.length === 1 ? '' : 's'} · View only — sign in to book, edit, or enroll.
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 class ErrorBoundary extends React.Component {
@@ -274,30 +542,98 @@ function App() {
   const [modal, setModal] = useState(null);
   const [calendarModal, setCalendarModal] = useState(null);
   const [selectedCourseSlug, setSelectedCourseSlug] = useState('');
-  const [toastState, setToastState] = useState({ message: '', onUndo: null });
+  const [toasts, setToasts] = useState([]);
+  const toastSeqRef = useRef(0);
+  const toastState = toasts[toasts.length - 1] || { message: '', onUndo: null, kind: 'success' };
+  const dismissToast = (id) => setToasts((prev) => prev.filter((t) => t.id !== id));
+  const pushToast = ({ message, kind = 'success', onUndo, onRetry, durationMs } = {}) => {
+    const text = String(message || '').trim();
+    if (!text) return null;
+    toastSeqRef.current += 1;
+    const id = `toast-${Date.now()}-${toastSeqRef.current}`;
+    setToasts((prev) => [...prev, { id, message: text, kind, onUndo, onRetry, durationMs }].slice(-3));
+    return id;
+  };
+  const setToastState = (next) => {
+    if (!next || !next.message) {
+      setToasts([]);
+      return;
+    }
+    setToasts([
+      {
+        id: `toast-compat-${Date.now()}`,
+        message: next.message,
+        kind: next.kind || 'success',
+        onUndo: next.onUndo,
+        onRetry: next.onRetry,
+      },
+    ]);
+  };
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const notifRef = useRef(null);
 
-  const notify = (message, undoSnapshot = null) => {
+  const [paletteRecents, setPaletteRecents] = useState(() => {
+    try {
+      const raw = localStorage.getItem('syb_palette_recents');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => x && x.title).slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+  const rememberPaletteItem = (item) => {
+    if (!item || !item.title) return;
+    setPaletteRecents((prev) => {
+      const next = [
+        { id: item.id, group: item.group, title: item.title, sub: item.sub || '' },
+        ...prev.filter((x) => x.id !== item.id),
+      ].slice(0, 8);
+      try {
+        localStorage.setItem('syb_palette_recents', JSON.stringify(next));
+      } catch {
+        // localStorage may be unavailable
+      }
+      return next;
+    });
+  };
+
+  const ERROR_TOAST_RE =
+    /(could not|failed|cannot|can't|unable|error|invalid|denied|no .*found|not found|only an? (administrator|authorized)|please sign in|sign in .*to|does not allow|no zoom|removed locally|partly applied|missing)/i;
+  const WARNING_TOAST_RE = /(already|no changes|nothing to|before you|confirm.*first)/i;
+
+  const detectToastKind = (text) => {
+    if (ERROR_TOAST_RE.test(text)) return 'error';
+    if (WARNING_TOAST_RE.test(text)) return 'warning';
+    return 'success';
+  };
+
+  const notify = (message, undoSnapshot = null, options = {}) => {
     const text = String(message || '');
     if (!text) {
-      setToastState({ message: '', onUndo: null });
+      setToasts([]);
       return;
     }
-    setToastState({
+    const kind = options.kind || detectToastKind(text);
+    pushToast({
       message: text,
+      kind,
+      durationMs: options.durationMs,
+      onRetry: options.onRetry,
       onUndo: undoSnapshot
         ? () => {
             setData(undoSnapshot);
-            setToastState({ message: 'Undid last change', onUndo: null });
+            pushToast({ message: 'Undid last change', kind: 'info' });
           }
-        : null,
+        : undefined,
     });
   };
-  const setToast = (message) => notify(message, null);
+  const setToast = (message, options) => notify(message, null, options);
+  const showSuccessToast = (message, undoSnapshot = null) => notify(message, undoSnapshot, { kind: 'success' });
+  const showErrorToast = (message, onRetry) => notify(message, null, { kind: 'error', onRetry });
 
   useBodyScrollLock(searchOpen || mobileMenu);
 
@@ -341,6 +677,7 @@ function App() {
 
   // AI State
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatMinimized, setChatMinimized] = useState(false);
   const [chat, setChat] = useState([]);
   const [activeChatId, setActiveChatId] = useState('');
   const [chatText, setChatText] = useState('');
@@ -383,6 +720,31 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
+  const [demoDateFilter, setDemoDateFilter] = useState(() => readDemoLinkFromLocation(window.location).dateFilter);
+  const [demoViewState, setDemoViewState] = useState({ loading: false, error: '', demos: [], today: todayISO(), loaded: false });
+
+  // A signed-in user is never in Preview mode. Demo view-only links briefly
+  // turn Preview on so signed-out visitors can look without logging in; the
+  // moment they (or anyone) sign in, Preview must switch itself off or the
+  // "Sign in to add, edit, or delete" banner lies to a signed-in user.
+  useEffect(() => {
+    if (authState.user) setPreviewMode(false);
+  }, [authState.user]);
+
+  // Single way to leave Preview (view-only) mode: turn Preview off AND drop
+  // any demo-view hash params so a signed-out demo link can't bounce the
+  // user straight back into the view-only demos page instead of sign-in.
+  const enterLogin = () => {
+    setPreviewMode(false);
+    try {
+      const link = readDemoLinkFromLocation(window.location);
+      if (link.isDemoLink) {
+        history.replaceState(null, '', `${window.location.pathname}#demos`);
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  };
   const [zoomStatus, setZoomStatus] = useState({ configured: false, loading: true, account: null });
   const [staffDirectoryState, setStaffDirectoryState] = useState({ loading: false, error: '' });
   const lastSavedAtRef = useRef(0);
@@ -409,6 +771,14 @@ function App() {
 
     const client = createClient(url, anon);
     setBackend(client);
+    let cachedToken = '';
+    setZoomAccessTokenProvider(() => cachedToken);
+    client.auth.getSession().then(({ data }) => {
+      cachedToken = data?.session?.access_token || '';
+    }).catch(() => {});
+    const { data: zoomAuthSub } = client.auth.onAuthStateChange((_event, session) => {
+      cachedToken = session?.access_token || '';
+    });
 
     const loadMemberRole = async (user) => {
       if (!user) {
@@ -521,7 +891,11 @@ function App() {
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED') loadMemberRole(user);
     });
 
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      sub.subscription.unsubscribe();
+      zoomAuthSub.subscription.unsubscribe();
+      setZoomAccessTokenProvider(null);
+    };
   }, []);
 
   // Debounced Cloud Save
@@ -595,13 +969,7 @@ function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [backend, authState.user, cloudLoaded, sync]);
 
-  // Toast auto-dismiss
-  useEffect(() => {
-    if (!toastState.message) return undefined;
-    const ms = toastState.onUndo ? 6000 : 3000;
-    const t = setTimeout(() => setToastState({ message: '', onUndo: null }), ms);
-    return () => clearTimeout(t);
-  }, [toastState.message, toastState.onUndo]);
+  // Toast auto-dismiss is handled inside <Toast/> (per-toast timers).
 
   // Zoom connection status (for the Zoom page and the AI assistant).
   useEffect(() => {
@@ -767,13 +1135,22 @@ function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        setChatOpen((x) => !x);
+        if (chatOpen && !chatMinimized) setChatMinimized(true);
+        else { setChatOpen(true); setChatMinimized(false); }
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'n') {
         const tag = document.activeElement?.tagName;
         if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && canEdit) {
           e.preventDefault();
           setModal({ type: 'quick-add' });
+        }
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tag = document.activeElement?.tagName;
+        const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || document.activeElement?.isContentEditable;
+        if (!typing) {
+          e.preventDefault();
+          setShortcutsOpen((x) => !x);
         }
       }
     };
@@ -867,6 +1244,15 @@ function App() {
     () => (data.demos || []).filter((x) => x.status === 'Scheduled' && !x.teacher).length,
     [data.demos]
   );
+  const pendingDemosCount = useMemo(
+    () =>
+      (data.demos || []).filter(
+        (x) =>
+          x.status !== 'Cancelled' &&
+          ((!x.status || x.status === 'Scheduled') && (!x.teacher || (x.date && x.date < today)))
+      ).length,
+    [data.demos, today]
+  );
   const incompleteStudentsCount = useMemo(
     () => (data.students || []).filter((x) => x.status === 'Enrolled' && (!x.teacher || !x.time)).length,
     [data.students]
@@ -894,6 +1280,14 @@ function App() {
   );
 
   function go(p, options = {}) {
+    // Role gate: pages the signed-in role may not see are never shown, even
+    // when reached via a typed URL hash, a notification or a deep link.
+    if (!canMemberViewPage(member, p, hasCloudAuth)) {
+      setToast(
+        `Your ${member.role} access does not include ${p.toLowerCase()}. Ask an Admin to update your permissions.`
+      );
+      return;
+    }
     setPage(p);
     if (options.scheduleTab) setScheduleTab(options.scheduleTab);
     if (options.date) setAttendanceDate(options.date);
@@ -902,10 +1296,138 @@ function App() {
     setSelected(options.selected || null);
     setFilter('All');
     setQuery('');
+    if (p === 'Demos') {
+      const nextDateFilter = options.demoDateFilter !== undefined ? normalizeDemoDateFilter(options.demoDateFilter) : '';
+      setDemoDateFilter(nextDateFilter);
+      if (options.demoStatus) setFilter(options.demoStatus);
+      if (options.demoQuery !== undefined) setQuery(String(options.demoQuery || '').slice(0, 120));
+    }
     setMobileMenu(false);
     setNotifOpen(false);
     const slug = p.toLowerCase().replaceAll(' ', '-');
-    if (location.hash !== `#${slug}`) history.replaceState(null, '', `#${slug}`);
+    if (p === 'Demos') {
+      const nextHash = buildDemoShareLink({
+        origin: location.origin,
+        pathname: location.pathname,
+        statusFilter: options.demoStatus || 'All',
+        dateFilter: options.demoDateFilter !== undefined ? options.demoDateFilter : '',
+        query: options.demoQuery || '',
+      }).split('#')[1];
+      if (location.hash.slice(1) !== nextHash) history.replaceState(null, '', `#${nextHash}`);
+    } else if (location.hash !== `#${slug}`) {
+      history.replaceState(null, '', `#${slug}`);
+    }
+  }
+
+  // Keep the URL in sync while the admin filters Demos, so the visible page
+  // (and any copied link) always matches what is on screen.
+  useEffect(() => {
+    if (page !== 'Demos') return;
+    const nextHash = buildDemoShareLink({
+      origin: window.location.origin,
+      pathname: window.location.pathname,
+      statusFilter: filter,
+      dateFilter: demoDateFilter,
+      query,
+    }).split('#')[1];
+    if (window.location.hash.slice(1) !== nextHash) {
+      history.replaceState(null, '', `#${nextHash}`);
+    }
+  }, [page, filter, demoDateFilter, query]);
+
+  const loadDemoView = React.useCallback(async () => {
+    setDemoViewState((s) => ({ ...s, loading: true, error: '' }));
+    try {
+      const res = await fetch('/api/demo-view', { headers: { Accept: 'application/json' } });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDemoViewState({
+          loading: false,
+          loaded: true,
+          demos: [],
+          today: todayISO(),
+          error: json?.error || 'These demos could not be loaded. Please try again.',
+        });
+        return;
+      }
+      const demos = Array.isArray(json.demos) ? json.demos.map(toDemoViewRow) : [];
+      setDemoViewState({
+        loading: false,
+        loaded: true,
+        demos,
+        today: json.today || todayISO(),
+        error: '',
+      });
+    } catch {
+      setDemoViewState((s) => ({
+        ...s,
+        loading: false,
+        loaded: true,
+        error: 'These demos could not be loaded. Check your connection and try again.',
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    const link = readDemoLinkFromLocation(window.location);
+    if (!link.isDemoLink || authState.user) return;
+    setPreviewMode(true);
+    setPage('Demos');
+    setDemoDateFilter(link.dateFilter);
+    setFilter(link.statusFilter);
+    setQuery(link.query);
+    void loadDemoView();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const link = readDemoLinkFromLocation(window.location);
+      if (!link.isDemoLink) return;
+      setPage('Demos');
+      setDemoDateFilter(link.dateFilter);
+      setFilter(link.statusFilter);
+      setQuery(link.query);
+      if (!authState.user) {
+        setPreviewMode(true);
+        void loadDemoView();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [authState.user, loadDemoView]);
+
+  // Signed-out demo links (#demos?when=today) should use fresh server data,
+  // not whatever happens to be cached in this browser's local storage.
+  const isSignedOutDemoView = Boolean(
+    backend && !authState.user && previewMode && readDemoLinkFromLocation(window.location).isDemoLink
+  );
+  const effectiveData = isSignedOutDemoView
+    ? { ...data, demos: demoViewState.demos, teachers: demoViewState.teachers || data.teachers }
+    : data;
+  const effectiveToday = isSignedOutDemoView ? demoViewState.today || today : today;
+  const signedOutDemoViewData = useMemo(() => {
+    if (!isSignedOutDemoView) return null;
+    return hydrateAndRepairData({
+      demos: demoViewState.demos || [],
+      teachers: demoViewState.teachers || [],
+    });
+  }, [isSignedOutDemoView, demoViewState.demos, demoViewState.teachers]);
+  const signedOutDemoRows = signedOutDemoViewData?.demos || demoViewState.demos || [];
+  const effectiveDataForAi = isSignedOutDemoView
+    ? { ...data, demos: signedOutDemoRows, teachers: signedOutDemoViewData?.teachers || demoViewState.teachers || data.teachers }
+    : data;
+
+  function handleDemoDateFilterChange(value) {
+    setDemoDateFilter(normalizeDemoDateFilter(value));
+  }
+
+  function handleStatusFilterChange(value) {
+    setFilter(value);
+  }
+
+  function handleDemoQueryChange(value) {
+    setQuery(value);
   }
 
   // Hash routing (including legacy schedule hashes)
@@ -934,6 +1456,15 @@ function App() {
       'Settings',
     ];
     const applyHash = () => {
+      const parsed = parseDemoHash(location.hash);
+      if (parsed.isDemoLink) {
+        go('Demos', {
+          demoDateFilter: parsed.dateFilter,
+          demoStatus: parsed.statusFilter,
+          demoQuery: parsed.query,
+        });
+        return;
+      }
       const raw = location.hash.slice(1).toLowerCase();
       if (!raw) return;
       if (raw === 'daily-schedule') return go('Schedule', { scheduleTab: 'Daily' });
@@ -1051,25 +1582,38 @@ function App() {
     notify('Default academy courses restored', prevSnapshot);
   }
 
+  const recordDisplayName = (row) =>
+    row?.name || row?.person || row?.studentName || row?.title || row?.teacher || 'Record';
+
   function handleDeleteRecord(table, row) {
     if (!guardPerm('deleteRecords', 'delete records')) return;
     const prevSnapshot = data;
     setData((prev) => deleteRecordSynced(prev, table, row));
     setSelected(null);
-    notify('Deleted successfully', prevSnapshot);
+    notify(`${recordDisplayName(row)} deleted`, prevSnapshot);
   }
 
   function handleBulkDelete(table, ids) {
     if (!guardPerm('deleteRecords', 'delete records')) return;
     const prevSnapshot = data;
     let working = data;
+    const names = [];
     for (const idVal of ids) {
       const row = (working[table] || []).find((r) => r.id === idVal);
-      if (row) working = deleteRecordSynced(working, table, row);
+      if (row) {
+        names.push(recordDisplayName(row));
+        working = deleteRecordSynced(working, table, row);
+      }
     }
     setData(working);
     setSelected(null);
-    notify(`Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`, prevSnapshot);
+    const label =
+      names.length === 1
+        ? `${names[0]} deleted`
+        : names.length > 1
+          ? `${names.length} items deleted (${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3} more` : ''})`
+          : `Deleted ${ids.length} item${ids.length === 1 ? '' : 's'}`;
+    notify(label, prevSnapshot);
   }
 
   function handleMarkAttendance(row, field, value) {
@@ -1324,6 +1868,33 @@ function App() {
       status: 'Enrolled',
     };
   }, [calendarModal, data.students]);
+
+  // Global quick-view: hovering a student/demo/teacher name anywhere shows a
+  // preview card; clicking opens this modal without leaving the current page.
+  const [quickView, setQuickView] = useState(null); // { table, id }
+  const quickViewRow = useMemo(() => {
+    if (!quickView) return null;
+    const list = data?.[quickView.table] || [];
+    return list.find((r) => r.id === quickView.id) || null;
+  }, [quickView, data]);
+  function handleOpenQuickView(kindOrRecord, maybeId) {
+    const kindMap = { student: 'students', demo: 'demos', teacher: 'teachers' };
+    if (kindOrRecord && typeof kindOrRecord === 'object' && kindOrRecord.id) {
+      const table =
+        kindOrRecord.__table ||
+        (data.students?.some((s) => s.id === kindOrRecord.id)
+          ? 'students'
+          : data.demos?.some((d) => d.id === kindOrRecord.id)
+            ? 'demos'
+            : data.teachers?.some((t) => t.id === kindOrRecord.id)
+              ? 'teachers'
+              : null);
+      if (table) setQuickView({ table, id: kindOrRecord.id });
+      return;
+    }
+    const table = kindMap[kindOrRecord];
+    if (table && maybeId) setQuickView({ table, id: typeof maybeId === 'object' ? maybeId.id : maybeId });
+  }
 
   function handleConvertLeadToDemo(leadRow) {
     if (!guardPerm('admissions', 'book demos from leads')) return;
@@ -1923,6 +2494,7 @@ function App() {
     setPendingAction(null);
     setLastAppliedUndo(null);
     setChatOpen(true);
+    setChatMinimized(false);
   }
 
   function deleteConversation(conversationId) {
@@ -2004,11 +2576,21 @@ function App() {
           mode: aiMode,
           replyStyle,
           canEdit,
+          memberRole: member.role,
+          memberPermissions: member.permissions,
           zoomConfigured: Boolean(zoomStatus.configured),
           zoomAccount: zoomStatus.account?.email || '',
         },
         mode: aiMode,
         signal: ctl.signal,
+        accessToken: await (async () => {
+          try {
+            const { data: sessionData } = await backend.auth.getSession();
+            return sessionData.session?.access_token || '';
+          } catch {
+            return '';
+          }
+        })(),
         onStatus: ({ phase: streamPhase, attempt, clientRetry, totalAttempts }) => {
           if (streamPhase === 'retrying') {
             firstTokenAt = null;
@@ -2107,7 +2689,7 @@ function App() {
         /zoom|account|email|tutor|student|add|assign|update|list/i.test(lastUserText);
 
       // Keep bulk Zoom pastes complete even if the model dropped rows or missed the block
-      if (canEdit && isZoomPaste) {
+      if (canEdit && isZoomPaste && hasMemberPermission(member, 'teachers', hasCloudAuth)) {
         if (!rawAction) {
           rawAction = { action: 'assign_zoom_accounts', accounts: pastedZoom };
           blockError = null;
@@ -2177,12 +2759,22 @@ function App() {
                 mode: aiMode,
                 replyStyle,
                 canEdit,
+                memberRole: member.role,
+                memberPermissions: member.permissions,
                 zoomConfigured: Boolean(zoomStatus.configured),
                 zoomAccount: zoomStatus.account?.email || '',
               },
               mode: aiMode,
               skipModels: triedModels,
               signal: ctl.signal,
+              accessToken: await (async () => {
+                try {
+                  const { data: sessionData } = await backend.auth.getSession();
+                  return sessionData.session?.access_token || '';
+                } catch {
+                  return '';
+                }
+              })(),
             });
             if (repairRes.model && !triedModels.includes(repairRes.model)) {
               triedModels.push(repairRes.model);
@@ -2199,14 +2791,17 @@ function App() {
       }
 
       const finishedAt = Date.now();
-      const acceptedAction = canEdit ? rawAction : null;
+      const roleBlocked = rawAction ? blockedAiActions(member, rawAction, hasCloudAuth) : [];
+      const acceptedAction = canEdit && rawAction && !roleBlocked.length ? rawAction : null;
 
       if (acceptedAction) {
         setPendingAction(acceptedAction);
       }
 
       const accessNote = canEdit
-        ? ''
+        ? roleBlocked.length
+          ? `Your ${member.role} access does not allow ${roleBlocked.join(', ')}. Ask an Admin to update your permissions or perform this change.`
+          : ''
         : member.isGuest
           ? 'You are not signed in, so I can only read, summarize, and copy academy information. Sign in with an authorized account to make changes.'
           : 'Your account has view-only access, so I can only read, summarize, and copy academy information. Ask an admin for edit access to make changes.';
@@ -2221,7 +2816,7 @@ function App() {
 
       // When a signed-out or view-only user asks for a change, always explain
       // the access limitation instead of silently dropping the prepared update.
-      if (!canEdit && (rawAction || CHANGE_REQUEST_RE.test(lastUserText))) {
+      if ((!canEdit || roleBlocked.length) && (rawAction || CHANGE_REQUEST_RE.test(lastUserText))) {
         contentText = contentText.includes(accessNote)
           ? contentText
           : `${contentText}\n\n${accessNote}`;
@@ -2286,7 +2881,10 @@ function App() {
         });
       } else {
         const lastUserText = lastUser?.content || '';
-        const pastedZoom = canEdit ? extractZoomAccountsFromText(lastUserText) : [];
+        const pastedZoom =
+          canEdit && hasMemberPermission(member, 'teachers', hasCloudAuth)
+            ? extractZoomAccountsFromText(lastUserText)
+            : [];
         const isZoomPaste =
           canEdit &&
           pastedZoom.length >= 2 &&
@@ -2363,6 +2961,47 @@ function App() {
   }
 
   async function runSingleAiSideEffect(fx, { createdMeetings = [] } = {}) {
+    // Role gate for side effects: WhatsApp/Zoom side effects only run when the
+    // signed-in role holds the matching permission (messaging / teachers).
+    if (fx?.type === 'send_whatsapp' && !hasMemberPermission(member, 'messaging', hasCloudAuth)) {
+      return {
+        ok: false,
+        error: 'permission',
+        text: `Could not send the WhatsApp message — your ${member.role} access does not include Tasks, Events & WhatsApp.`,
+      };
+    }
+    if (
+      (fx?.type === 'create_zoom_meeting' || fx?.type === 'send_zoom_links') &&
+      !hasMemberPermission(member, 'teachers', hasCloudAuth)
+    ) {
+      return {
+        ok: false,
+        error: 'permission',
+        text: `Could not run the Zoom action — your ${member.role} access does not include Teachers & Zoom.`,
+      };
+    }
+    if (fx?.type === 'copy_demo_link') {
+      const p = fx.payload || {};
+      const url = buildDemoShareLink({
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        statusFilter: p.status || 'All',
+        dateFilter: p.when || '',
+        query: p.query || '',
+      });
+      const ok = await copyToClipboard(url);
+      if (ok) {
+        return {
+          ok: true,
+          text: `Demo link copied (${p.count ?? 0} demos) — it opens with the same filters and works without sign-in (view only): ${url}`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'clipboard unavailable',
+        text: `Could not copy automatically. Copy this demo link manually: ${url}`,
+      };
+    }
     if (fx?.type === 'send_whatsapp') {
       const p = fx.payload || {};
       try {
@@ -2493,6 +3132,8 @@ function App() {
           mode: 'goal',
           replyStyle,
           canEdit,
+          memberRole: member.role,
+          memberPermissions: member.permissions,
           zoomConfigured: Boolean(zoomStatus.configured),
           zoomAccount: zoomStatus.account?.email || '',
         },
@@ -2657,6 +3298,7 @@ function App() {
 
   function askPrompt(prompt) {
     setChatOpen(true);
+    setChatMinimized(false);
     sendChat(prompt);
   }
 
@@ -2731,8 +3373,16 @@ function App() {
   async function confirmPendingAiAction() {
     if (!pendingAction) return;
     if (!guardEdit()) return;
+    const blockedNow = blockedAiActions(member, pendingAction, hasCloudAuth);
+    if (blockedNow.length) {
+      const msg = `Your ${member.role} access does not allow ${blockedNow.join(', ')}. Ask an Admin to update your permissions or perform this change.`;
+      setToast(msg);
+      setChat((c) => [...c, { role: 'assistant', content: msg, error: true }]);
+      setPendingAction(null);
+      return;
+    }
     const snapshotBefore = data;
-    const result = executeAiAction(pendingAction, data);
+    const result = executeAiAction(pendingAction, data, member, hasCloudAuth);
     if (!result.ok) {
       setToast(result.summary);
       setChat((c) => [...c, { role: 'assistant', content: result.summary, error: true }]);
@@ -2876,11 +3526,24 @@ function App() {
       for (const t of ['tasks', 'events', 'intake', 'students', 'demos', 'leads', 'teachers', 'slots', 'zoom']) {
         for (const r of data[t] || []) {
           if (Object.values(r).some((v) => String(v || '').toLowerCase().includes(q))) {
+            const subBits = [
+              r.course,
+              r.teacher,
+              r.subjects,
+              r.plan,
+              r.weekday,
+              r.date ? prettyDate(r.date) : '',
+              r.status,
+              r.category,
+              r.phone,
+            ]
+              .map((v) => String(v || '').trim())
+              .filter(Boolean);
             items.push({
               id: `rec-${t}-${r.id}`,
               group: TABLES[t].title,
               title: r.name || r.title || r.studentName || r.person || r.id,
-              sub: `${r.id} · ${r.course || r.category || r.weekday || r.status || ''}`,
+              sub: subBits.slice(0, 3).join(' · ') || TABLES[t].title,
               run: () => {
                 if (t === 'slots') go('Schedule', { scheduleTab: 'Slots' });
                 else go(TABLES[t].title, { selected: r });
@@ -2899,8 +3562,21 @@ function App() {
       });
     }
 
+    if (!q && paletteRecents.length) {
+      const recentItems = paletteRecents
+        .map((r) => {
+          const live = items.find((x) => x.id === r.id);
+          if (live) return live;
+          if (r.group === 'Page') return { ...r, run: () => go(r.title) };
+          return null;
+        })
+        .filter(Boolean);
+      const seen = new Set(recentItems.map((x) => x.id));
+      return [...recentItems, ...items.filter((x) => !seen.has(x.id))].slice(0, 12);
+    }
+
     return items.slice(0, q ? 18 : 12);
-  }, [globalQuery, data, canEdit, today, nav, mergedCourses.courses]);
+  }, [globalQuery, data, canEdit, today, nav, mergedCourses.courses, paletteRecents]);
 
   useEffect(() => {
     setPaletteIndex(0);
@@ -2909,13 +3585,58 @@ function App() {
   // Auth loading / login screens
   if (!authState.ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center gap-2.5 bg-pale text-xs text-muted">
-        <LoaderCircle className="animate-spin text-brand" size={18} /> Connecting to your workspace…
+      <div className="mx-auto w-full max-w-3xl px-4 py-10">
+        <div className="flex items-center gap-2.5 text-xs text-muted">
+          <LoaderCircle className="animate-spin text-brand" size={18} /> Connecting to your workspace…
+        </div>
+        <div className="mt-6">
+          <TableSkeleton rows={6} cols={4} />
+        </div>
       </div>
     );
   }
 
-  if (backend && !authState.user && !previewMode) {
+  const currentDemoLink = readDemoLinkFromLocation(window.location);
+  const signedOutDemoLink = Boolean(backend && !authState.user && currentDemoLink.isDemoLink);
+
+  const isSignedOutDemoViewMode = Boolean(
+    backend && !authState.user && previewMode && page === 'Demos' && currentDemoLink.isDemoLink
+  );
+
+  if (isSignedOutDemoViewMode) {
+    return (
+      <div className="min-h-screen bg-pale text-ink">
+        <DemoViewOnlyPage
+          demos={signedOutDemoRows}
+          today={effectiveToday}
+          dateFilter={demoDateFilter}
+          onDateFilterChange={handleDemoDateFilterChange}
+          statusFilter={filter}
+          onStatusFilterChange={handleStatusFilterChange}
+          query={query}
+          onQueryChange={handleDemoQueryChange}
+          loading={demoViewState.loading}
+          error={demoViewState.error}
+          onRetry={() => { void loadDemoView(); }}
+          onSignIn={enterLogin}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={dismissToast}
+          onUndo={(t) => {
+            t.onUndo?.();
+            dismissToast(t.id);
+          }}
+          onRetry={(t) => {
+            t.onRetry?.();
+            dismissToast(t.id);
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (backend && !authState.user && !previewMode && !signedOutDemoLink) {
     return (
       <LoginScreen
         email={loginEmail}
@@ -3022,7 +3743,13 @@ function App() {
         </div>
 
         <nav className="min-h-0 flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain [scrollbar-width:none]">
-          {nav.map(([section, items]) => (
+          {nav
+            .map(([section, items]) => [
+              section,
+              items.filter(([label]) => canMemberViewPage(member, label, hasCloudAuth)),
+            ])
+            .filter(([, items]) => items.length > 0)
+            .map(([section, items]) => (
             <div key={section}>
               <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-muted">
                 {section}
@@ -3071,6 +3798,14 @@ function App() {
                       {label === 'Follow-ups' && followUpPipeline.counts.total > 0 && (
                         <span className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold">
                           {followUpPipeline.counts.total}
+                        </span>
+                      )}
+                      {label === 'Demos' && pendingDemosCount > 0 && (
+                        <span
+                          className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold"
+                          title={`${pendingDemosCount} demo(s) need teacher or outcome update`}
+                        >
+                          {pendingDemosCount}
                         </span>
                       )}
                       {label === 'Courses' && (
@@ -3128,7 +3863,7 @@ function App() {
               <button
                 type="button"
                 title="Sign in"
-                onClick={() => setPreviewMode(false)}
+                onClick={enterLogin}
                 className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-pale hover:text-brand"
               >
                 <LogIn size={15} />
@@ -3180,7 +3915,15 @@ function App() {
             {canEdit && (
               <button
                 type="button"
-                onClick={() => setModal({ type: 'quick-add' })}
+                onClick={() => {
+                  if (!canMemberViewPage(member, page, hasCloudAuth)) {
+                    setToast(
+                      `Your ${member.role} access does not include ${page.toLowerCase()}. Ask an Admin to update your permissions.`
+                    );
+                    return;
+                  }
+                  setModal({ type: 'quick-add' });
+                }}
                 title="Quick Add (Task, Event, Lead, Demo, Follow-up, Student, Class, Coverup)"
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-brand px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-brand-2 sm:px-3"
               >
@@ -3205,10 +3948,15 @@ function App() {
             <button
               type="button"
               title="Copy direct page link"
-              onClick={() => {
+              aria-label="Copy direct page link"
+              onClick={async () => {
                 const url = `${location.origin}${location.pathname}#${page.toLowerCase().replaceAll(' ', '-')}`;
-                navigator.clipboard?.writeText(url);
-                setToast('Direct page link copied');
+                try {
+                  await navigator.clipboard.writeText(url);
+                  setToast('Direct page link copied');
+                } catch {
+                  setToast('Could not copy the link — browser permission chahiye');
+                }
               }}
               className="grid size-9 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
             >
@@ -3289,6 +4037,36 @@ function App() {
           </div>
         </header>
 
+        {shortcutsOpen && (
+          <ModalShell
+            eyebrow="KEYBOARD SHORTCUTS"
+            title="Keyboard shortcuts"
+            sub="Tez kaam ke liye ye keys istemal karein. ? dabayein to ye panel dobara band ho jayega."
+            onClose={() => setShortcutsOpen(false)}
+            footer={
+              <Button variant="primary" onClick={() => setShortcutsOpen(false)}>
+                Done
+              </Button>
+            }
+          >
+            <div className="space-y-2 text-xs">
+              {[
+                ['Ctrl / ⌘ + K', 'Search — student, teacher, demo, page kuch bhi'],
+                ['Ctrl / ⌘ + J', 'SYB Agent kholein / minimize karein'],
+                ['Alt + N', 'Quick Add kholein'],
+                ['?', 'Ye shortcuts panel'],
+                ['Esc', 'Search / panel band karein'],
+                ['↑ / ↓ + Enter', 'Search mein result select karke kholein'],
+              ].map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-pale/60 px-3 py-2.5">
+                  <kbd className="shrink-0 rounded border border-line bg-white px-2 py-0.5 text-[11px] font-bold text-ink">{keys}</kbd>
+                  <span className="min-w-0 flex-1 text-right text-muted">{desc}</span>
+                </div>
+              ))}
+            </div>
+          </ModalShell>
+        )}
+
         {/* Command Palette & Global Search Modal */}
         {searchOpen && (
           <div
@@ -3318,6 +4096,7 @@ function App() {
                       );
                     } else if (e.key === 'Enter' && commandItems[paletteIndex]) {
                       e.preventDefault();
+                      rememberPaletteItem(commandItems[paletteIndex]);
                       commandItems[paletteIndex].run();
                       setGlobalQuery('');
                       setSearchOpen(false);
@@ -3344,6 +4123,7 @@ function App() {
                       type="button"
                       onMouseEnter={() => setPaletteIndex(idx)}
                       onClick={() => {
+                        rememberPaletteItem(item);
                         item.run();
                         setGlobalQuery('');
                         setSearchOpen(false);
@@ -3375,14 +4155,14 @@ function App() {
 
         {/* Active Page Body */}
         <div className="mx-auto max-w-[1440px] px-4 pb-32 pt-5 sm:px-7 sm:pt-7 lg:pb-24">
-          {previewMode && (
+          {previewMode && !authState.user && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">
               <span>
                 Preview mode: you can view and copy information. Sign in to add, edit, or delete.
               </span>
               <button
                 type="button"
-                onClick={() => setPreviewMode(false)}
+                onClick={enterLogin}
                 className="rounded-lg border border-gold/30 bg-white px-3 py-1 text-[11px] font-semibold text-[#755d34]"
               >
                 Sign in to sync
@@ -3410,6 +4190,7 @@ function App() {
               onQuickMark={handleMarkAttendance}
               onMarkAllPresent={handleMarkAllPresent}
               onOpenStudentCalendar={handleOpenStudentCalendar}
+              onOpenQuickView={handleOpenQuickView}
               onToggleTaskStatus={handleToggleTaskStatus}
             />
           )}
@@ -3426,6 +4207,7 @@ function App() {
               onToggleChecklist={handleToggleTaskChecklist}
               onAddChecklist={handleAddTaskChecklist}
               onDeleteTask={(row) => handleDeleteRecord('tasks', row)}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
@@ -3439,6 +4221,7 @@ function App() {
               go={go}
               onSaveEvent={(ev) => saveRecord('events', ev)}
               onDeleteEvent={(row) => handleDeleteRecord('events', row)}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
@@ -3453,6 +4236,7 @@ function App() {
               onCreateSessionFromTemplate={handleCreateSingleSession}
               onApproveSlot={handleApproveSlot}
               onDeleteSlot={(slot) => handleDeleteRecord('slots', slot)}
+              onOpenQuickView={handleOpenQuickView}
               exportTable={(t) => exportRows(t, data[t])}
               fileRef={fileRef}
               askPrompt={askPrompt}
@@ -3471,22 +4255,24 @@ function App() {
               onMarkAllPresent={handleMarkAllPresent}
               onCreateDay={handleCreateDaySessions}
               onOpenStudentCalendar={handleOpenStudentCalendar}
+              onOpenQuickView={handleOpenQuickView}
               setModal={setModal}
               askPrompt={askPrompt}
             />
           )}
 
-          {page === 'Teacher Payouts' && (
+          {page === 'Teacher Payouts' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <TeacherPayoutsPage
               data={data}
               go={go}
               setModal={setModal}
               onExportReport={exportPayoutReport}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
             />
           )}
 
-          {page === 'Courses' && (
+          {page === 'Courses' && canEdit && (
             <CoursesPage
               data={data}
               go={go}
@@ -3500,15 +4286,15 @@ function App() {
             />
           )}
 
-          {page === 'Payment Details' && (
+          {page === 'Payment Details' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <PaymentDetailsPage data={data} onNotify={setToast} askPrompt={askPrompt} />
           )}
 
-          {page === 'WhatsApp Inbox' && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}
-          {page === 'WhatsApp Web' && <WhatsAppInboxPage onNotify={setToast} initialTab="web" />}
-          {page === 'WhatsApp Bot' && <WhatsAppBotPage onNotify={setToast} />}
+          {page === 'WhatsApp Inbox' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}
+          {page === 'WhatsApp Web' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="web" />}
+          {page === 'WhatsApp Bot' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppBotPage onNotify={setToast} />}
 
-          {page === 'Zoom Meetings' && (
+          {page === 'Zoom Meetings' && hasMemberPermission(member, 'teachers', hasCloudAuth) && (
             <ZoomPage
               data={data}
               canEdit={canEdit}
@@ -3535,6 +4321,7 @@ function App() {
               conflicts={scheduleConflicts}
               setModal={setModal}
               onMarkAttendance={handleMarkAttendance}
+              onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
               go={go}
             />
@@ -3549,6 +4336,7 @@ function App() {
               onUpdateFollowUp={handleUpdateFollowUp}
               onMarkNotJoining={handleMarkFollowUpNotJoining}
               onAddFollowUp={handleAddFollowUp}
+              onOpenQuickView={handleOpenQuickView}
               onNotify={setToast}
               askPrompt={askPrompt}
             />
@@ -3557,8 +4345,8 @@ function App() {
           {activeTable && (
             <RecordsPage
               table={activeTable}
-              data={data}
-              rows={data[activeTable] || []}
+              data={effectiveData}
+              rows={effectiveData[activeTable] || []}
               query={query}
               setQuery={setQuery}
               filter={filter}
@@ -3582,10 +4370,14 @@ function App() {
               onBulkUpdate={handleBulkUpdate}
               go={go}
               askPrompt={askPrompt}
+              demoDateFilter={demoDateFilter}
+              onDemoDateFilterChange={handleDemoDateFilterChange}
+              readOnly={isSignedOutDemoView}
+              onNotify={setToast}
             />
           )}
 
-          {page === 'Staff Access' && (
+          {page === 'Staff Access' && isAdmin && (
             <StaffAccessPage
               users={data.users || []}
               hasCloudAuth={hasCloudAuth}
@@ -3600,7 +4392,7 @@ function App() {
             />
           )}
 
-          {page === 'Settings' && (
+          {page === 'Settings' && isAdmin && (
             <SettingsPage
               data={data}
               store={store}
@@ -3626,7 +4418,7 @@ function App() {
                 setToast('Backup restored');
               }}
               onSignOut={() => backend?.auth.signOut()}
-              onEnterLogin={() => setPreviewMode(false)}
+              onEnterLogin={enterLogin}
             />
           )}
           </ErrorBoundary>
@@ -3643,7 +4435,12 @@ function App() {
           ['Attendance', 'Attendance', ListChecks, pendingCount > 0 ? pendingCount : 0],
           ['Students', 'Students', GraduationCap, 0],
           ['Tasks', 'Tasks', CheckSquare, openTasksCount > 0 ? openTasksCount : 0],
-        ].map(([targetPage, label, Icon, badge]) => {
+        ]
+          .filter(
+            ([targetPage]) =>
+              targetPage !== 'Students' || hasMemberPermission(member, 'students', hasCloudAuth)
+          )
+          .map(([targetPage, label, Icon, badge]) => {
           const active = page === targetPage;
           return (
             <button
@@ -3683,10 +4480,10 @@ function App() {
       </nav>
 
       {/* Floating SYB Agent Button */}
-      {!chatOpen && (
+      {!chatOpen && !isSignedOutDemoView && (
         <button
           type="button"
-          onClick={() => setChatOpen(true)}
+          onClick={() => { setChatOpen(true); setChatMinimized(false); }}
           className="fixed bottom-[4.5rem] right-3 z-30 flex h-11 items-center gap-2 rounded-2xl border border-brand/20 bg-white px-4 text-xs font-bold text-brand shadow-lg transition hover:-translate-y-0.5 hover:border-brand/40 hover:bg-mint sm:bottom-[4.5rem] sm:right-4 lg:bottom-5 lg:right-5"
         >
           <span className="relative grid size-6 place-items-center rounded-lg bg-brand text-white">
@@ -3716,8 +4513,9 @@ function App() {
         </button>
       )}
 
-      {/* AI Chat Workspace */}
-      {chatOpen && (
+      {/* AI Chat Workspace — when minimized the panel itself shrinks to its
+          header bar (ChatPanel `minimized`); no separate bar is rendered here. */}
+      {chatOpen && !isSignedOutDemoView && (
         <ChatPanel
           chat={chat}
           aiBusy={aiBusy}
@@ -3734,8 +4532,10 @@ function App() {
           onNewChat={resetChat}
           onRegenerate={regenerateLast}
           onEditUserMessage={editUserMessage}
-          onClose={() => setChatOpen(false)}
-          data={data}
+          onClose={() => { setChatOpen(false); setChatMinimized(false); }}
+          minimized={chatMinimized}
+          onToggleMinimize={() => setChatMinimized((x) => !x)}
+          data={effectiveDataForAi}
           currentPage={page}
           selectedRecord={selected}
           aiMode={aiMode}
@@ -3748,11 +4548,35 @@ function App() {
           onDeleteConversation={deleteConversation}
           member={member}
           isAdmin={canSeeAllHistories}
-          canApplyActions={canEdit}
+        canApplyActions={canEdit}
+        accessLabel={
+          member.isGuest
+            ? 'Sign in with an authorized account to apply changes.'
+            : `Your ${member.role} access cannot apply this change.`
+        }
         />
       )}
 
       {/* Modals */}
+      {quickViewRow && quickView && (
+        <RecordDetail
+          table={quickView.table}
+          row={quickViewRow}
+          data={data}
+          go={go}
+          setModal={setModal}
+          onDelete={handleDeleteRecord}
+          onRemoveMember={removeMember}
+          onEnrollFromDemo={handleEnrollFromDemo}
+          onConvertLeadToDemo={handleConvertLeadToDemo}
+          onQuickSessionMark={handleMarkAttendance}
+          onMoveToFollowUp={handleMoveToFollowUp}
+          onConfirmPaymentAndEnroll={handleConfirmPaymentAndEnroll}
+          onOpenStudentCalendar={handleOpenStudentCalendar}
+          askPrompt={askPrompt}
+          onClose={() => setQuickView(null)}
+        />
+      )}
       {calendarStudent && (
         <StudentAttendanceModal
           student={calendarStudent}
@@ -3800,10 +4624,17 @@ function App() {
         />
       )}
 
-      <Toast
-        message={toastState.message}
-        onUndo={toastState.onUndo}
-        onDismiss={() => setToastState({ message: '', onUndo: null })}
+      <ToastStack
+        toasts={toasts}
+        onDismiss={dismissToast}
+        onUndo={(t) => {
+          t.onUndo?.();
+          dismissToast(t.id);
+        }}
+        onRetry={(t) => {
+          t.onRetry?.();
+          dismissToast(t.id);
+        }}
       />
       </div>
     </PermissionsProvider>
@@ -4283,8 +5114,3 @@ createRoot(document.getElementById('root')).render(
     <App />
   </ErrorBoundary>
 );
-
-
-
-
-

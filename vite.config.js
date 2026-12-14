@@ -1,7 +1,8 @@
-﻿import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { onRequestGet, onRequestOptions, onRequestPost } from './functions/api/ai.js';
+import { onRequestGet as onDemoViewGet, onRequestOptions as onDemoViewOptions } from './functions/api/demo-view.js';
 import { onRequestPost as onInvitePost } from './functions/api/invite.js';
 import { handleMembersRequest } from './functions/api/members.js';
 import { handleZoomRequest } from './functions/api/zoom.js';
@@ -180,14 +181,53 @@ function localStaffProxyPlugin() {
   };
 }
 
+function localDemoViewProxyPlugin() {
+  let envVars = {};
+  return {
+    name: 'local-demo-view-proxy',
+    configResolved(config) {
+      envVars = loadEnv(config.mode, config.root, '');
+    },
+    configureServer(server) {
+      server.middlewares.use('/api/demo-view', async (req, res) => {
+        try {
+          const method = (req.method || 'GET').toUpperCase();
+          const url = new URL(`/api/demo-view${req.url || ''}`, 'http://localhost');
+          const webReq = new Request(url.toString(), { method });
+          const response =
+            method === 'OPTIONS'
+              ? await onDemoViewOptions()
+              : await onDemoViewGet({ env: envVars });
+          res.statusCode = response.status;
+          response.headers.forEach((value, key) => res.setHeader(key, value));
+          const text = await response.text();
+          res.end(text);
+        } catch (err) {
+          if (!res.headersSent) {
+            res.statusCode = 500;
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: err?.message || 'Local demo view proxy error' }));
+          } else {
+            res.end();
+          }
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const whatsappBotTarget = env.WHATSAPP_BOT_PROXY_TARGET || 'http://140.245.2.93:3000';
   const whatsappWebTarget = env.WHATSAPP_WEB_PROXY_TARGET || 'http://140.245.2.93:3000';
 
   return {
-    plugins: [react(), tailwindcss(), localAiProxyPlugin(), localZoomProxyPlugin(), localStaffProxyPlugin()],
+    plugins: [react(), tailwindcss(), localAiProxyPlugin(), localZoomProxyPlugin(), localStaffProxyPlugin(), localDemoViewProxyPlugin()],
     server: {
+      watch: {
+        // Editors save files atomically through temp files/dirs; watching them can throw EBUSY on Windows.
+        ignored: ['**/.*.tmpdir/**', '**/*.tmp', '**/*.TMP', '**/~RF*', '**/~WR*'],
+      },
       proxy: {
         '/api/whatsapp': {
           target: whatsappBotTarget,

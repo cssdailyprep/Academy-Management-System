@@ -16,6 +16,8 @@ import {
   checkTeacherAvailability,
   getStudentAttendanceCalendar,
   getStudentSummary,
+  isCoverupEligible,
+  coverupReasonFor,
   isSessionConducted,
 } from '../lib/syncEngine.js';
 import { Badge, Button, ModalShell, TimeTag } from './ui.jsx';
@@ -496,9 +498,10 @@ export function StudentAttendanceModal({
                       ? calendar.coverupLedger.missedByCoverupId[sess.id] || null
                       : null;
                     const coveredBy = !isCoverup ? activeDay.coveredBy : null;
-                    const isMissed =
-                      !isCoverup &&
-                      (sess.studentMark === 'Absent' || sess.studentMark === 'Excused');
+                    // Any Not Conducted regular class (past/today) can be
+                    // rescheduled as a coverup — student/teacher absent or
+                    // excused, present but not conducted, or unmarked.
+                    const isMissed = isCoverupEligible(sess);
 
                     return (
                       <div
@@ -580,7 +583,10 @@ export function StudentAttendanceModal({
 
                         {isMissed && !coveredBy && onScheduleCoverup && (
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/30 bg-[#fbf7ec] px-2.5 py-2 text-[11px] text-gold">
-                            <span>This missed class has no coverup scheduled yet.</span>
+                            <span>
+                              This class was not conducted ({coverupReasonFor(sess)}) and has no
+                              coverup scheduled yet.
+                            </span>
                             <Button
                               size="sm"
                               variant="soft"
@@ -793,7 +799,7 @@ export function StudentAttendanceModal({
                           onClick={() => jumpToDate(m.date)}
                           className="font-semibold text-ink hover:text-brand hover:underline"
                         >
-                          {prettyDate(m.date)} ({m.studentMark})
+                          {prettyDate(m.date)} ({coverupReasonFor(m)})
                         </button>
                         <span className="ml-1.5 text-muted">· {m.teacher || 'Unassigned'}</span>
                       </div>

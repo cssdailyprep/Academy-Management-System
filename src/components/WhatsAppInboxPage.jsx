@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -505,7 +505,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                         <b className="block truncate text-[11px] font-semibold text-ink">{attachment.file?.name || 'File'}</b>
                         <span className="text-[10px] text-muted">{Math.round((attachment.file?.size || 0) / 1024)} KB - will be sent with your caption</span>
                       </div>
-                      <button type="button" onClick={() => setAttachment(null)} className="grid size-7 place-items-center rounded-lg text-muted hover:bg-pale hover:text-danger"><X size={14} /></button>
+                      <button type="button" onClick={() => setAttachment(null)} title="Remove attachment" aria-label="Remove attachment" className="grid size-7 place-items-center rounded-lg text-muted hover:bg-pale hover:text-danger"><X size={14} /></button>
                     </div>
                   )}
                   {emojiOpen && (

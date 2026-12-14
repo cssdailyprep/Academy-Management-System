@@ -295,7 +295,8 @@ export function CoursesPage({
   onNotify,
   initialCourse = '',
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canCourses = can ? can('students') : canEdit;
   const [query, setQuery] = useState('');
   const [activeProgram, setActiveProgram] = useState('all');
   const [levelFilter, setLevelFilter] = useState('All');
@@ -609,7 +610,7 @@ export function CoursesPage({
 
           {/* 1-Click Admin Actions */}
           <div className="space-y-1.5">
-            {canEdit && setModal && (
+            {canCourses && setModal && (
               <div className="grid grid-cols-2 gap-1.5">
                 <Button
                   size="sm"
@@ -654,7 +655,7 @@ export function CoursesPage({
               </div>
             )}
             <div className="grid grid-cols-2 gap-1.5">
-              {canEdit && setModal && (
+              {canCourses && setModal && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -697,7 +698,7 @@ export function CoursesPage({
                 </Button>
               )}
             </div>
-            {canEdit && (onSaveCourse || onDeleteCourse) && (
+            {canCourses && (onSaveCourse || onDeleteCourse) && (
               <div className="grid grid-cols-2 gap-1.5 pt-1">
                 {onSaveCourse && (
                   <Button
@@ -904,7 +905,7 @@ export function CoursesPage({
                 Share Message ({selected.size})
               </Button>
             )}
-            {canEdit && onSaveCourse && (
+            {canCourses && onSaveCourse && (
               <Button
                 variant={selected.size > 0 ? 'secondary' : 'primary'}
                 onClick={() => setEditorModal({ course: null })}
@@ -1004,7 +1005,7 @@ export function CoursesPage({
                 <X size={13} /> Clear
               </Button>
             )}
-            {catalog.hasCustomChanges && canEdit && onRestoreCourses && (
+            {catalog.hasCustomChanges && canCourses && onRestoreCourses && (
               <Button
                 size="sm"
                 variant="ghost"

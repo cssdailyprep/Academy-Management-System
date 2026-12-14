@@ -11,25 +11,38 @@ import {
   MessageCircle,
   PhoneCall,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   UserCheck,
   Video,
   Wallet,
-  X,
 } from 'lucide-react';
-import { TABLES, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
+import { TABLES, WEEKDAYS, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import { buildDemoShareContent } from '../lib/demoShare.js';
 import { copyFormattedContent } from '../lib/richCopy.js';
 import {
   checkTeacherAvailability,
+  formatWeeklyHours,
+  getTeacherWeeklyHours,
   getStudentMissingEnrollmentFields,
   getStudentSummary,
+  getTeacherStudentsAndClasses,
   getTeacherSummary,
   isPaymentConfirmed,
 } from '../lib/syncEngine.js';
-import { Badge, Button, CopyChip, SlideOverDrawer, TimeTag } from './ui.jsx';
+import { Badge, Button, CopyChip, ModalShell, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions, canRemoveMember } from '../lib/permissions.js';
+
+function formatClock(t) {
+  const m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return t || '';
+  const h = Number(m[1]) % 24;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
+}
 
 export function RecordDetail({
   table,
@@ -51,10 +64,17 @@ export function RecordDetail({
   const { canEdit, canManageStaff, can, canEditTable, member } = usePermissions();
   const canModifyThisRecord = table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit);
   const canDeleteThisRecord = table === 'users' ? canManageStaff : (can ? can('deleteRecords') : canEdit);
+  const canFinance = can ? can('finance') : canEdit;
+  const canAdmissions = can ? can('admissions') : canEdit;
+  const canAttendancePerm = can ? can('attendance') : canEdit;
+  const canTeachersPerm = can ? can('teachers') : canEdit;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPayment, setCopiedPayment] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedDemoInfo, setCopiedDemoInfo] = useState(false);
+  const [teacherDetailTab, setTeacherDetailTab] = useState('students');
+  const [teacherStudentQuery, setTeacherStudentQuery] = useState('');
+  const [teacherClassDay, setTeacherClassDay] = useState('All');
   const bodyScrollRef = useRef(null);
 
   const studentSummary = useMemo(
@@ -64,6 +84,26 @@ export function RecordDetail({
   const teacherSummary = useMemo(
     () => (table === 'teachers' ? getTeacherSummary(row, data) : null),
     [table, row, data]
+  );
+  const teacherStudentsAndClasses = useMemo(
+    () => (table === 'teachers' ? getTeacherStudentsAndClasses(row, data) : null),
+    [table, row, data]
+  );
+  const teacherStudents = teacherStudentsAndClasses?.students || [];
+  const teacherSlots = teacherStudentsAndClasses?.slots || [];
+  const teacherDemos = teacherStudentsAndClasses?.demos || [];
+  const filteredTeacherStudents = useMemo(() => {
+    const q = teacherStudentQuery.trim().toLowerCase();
+    if (!q) return teacherStudents;
+    return teacherStudents.filter((st) =>
+      [st.name, st.course, st.status, st.payment, st.plan].some((v) =>
+        String(v || '').toLowerCase().includes(q)
+      )
+    );
+  }, [teacherStudents, teacherStudentQuery]);
+  const filteredTeacherSlots = useMemo(
+    () => (teacherClassDay === 'All' ? teacherSlots : teacherSlots.filter((sl) => sl.weekday === teacherClassDay)),
+    [teacherSlots, teacherClassDay]
   );
   const demoAvail = useMemo(
     () =>
@@ -92,6 +132,9 @@ export function RecordDetail({
 
   useEffect(() => {
     setConfirmDelete(false);
+    setTeacherStudentQuery('');
+    setTeacherClassDay('All');
+    setTeacherDetailTab('students');
     if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
   }, [row?.id, table]);
 
@@ -143,27 +186,9 @@ export function RecordDetail({
   const matchedDemoStudent = table === 'demos' ? findStudent(row.name) : null;
 
   const content = (
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-white">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
-        <span className="text-[11px] font-bold uppercase tracking-widest text-muted">
-          Details
-        </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="grid size-8 place-items-center rounded-lg border-0 bg-transparent text-muted transition hover:bg-pale hover:text-ink"
-          aria-label="Close details"
-        >
-          <X size={17} />
-        </button>
-      </div>
-
-      {/* Scrollable Body */}
-      <div
-        ref={bodyScrollRef}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 pb-8"
-      >
+    <div className="flex min-h-0 flex-col">
+      {/* Scrollable Body (ModalShell owns the scroll region) */}
+      <div ref={bodyScrollRef} className="min-h-0 pb-2">
         {/* Identity */}
         <div className="text-center">
           <div className="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-mint text-lg font-bold text-brand">
@@ -171,14 +196,14 @@ export function RecordDetail({
           </div>
           <h2 className="font-display text-base font-bold text-ink">{displayName}</h2>
           <span className="mt-0.5 block text-xs text-muted">
-            {row.id} · {cfg.singular}
+            {table === 'teachers' ? cfg.singular : `${row.id} · ${cfg.singular}`}
           </span>
           <div className="mt-3 space-y-2">
             <div className="flex justify-center">
               <Badge status={row.status || 'Active'}>{row.status || 'Active'}</Badge>
             </div>
 
-            {table === 'students' && row.status === 'Follow-up' && onConfirmPaymentAndEnroll && canEdit && (
+            {table === 'students' && row.status === 'Follow-up' && onConfirmPaymentAndEnroll && canFinance && (
               <Button
                 size="sm"
                 variant="primary"
@@ -234,7 +259,7 @@ export function RecordDetail({
             )}
 
             <div className="grid grid-cols-2 gap-1.5">
-              {['students', 'demos', 'leads'].includes(table) && (
+              {canFinance && ['students', 'demos', 'leads'].includes(table) && (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -297,7 +322,7 @@ export function RecordDetail({
                   {copiedDemoInfo ? 'Copied Demo' : 'Demo Info'}
                 </Button>
               )}
-              {table === 'students' && row.status === 'Enrolled' && !isPaymentConfirmed(row.payment) && onMoveToFollowUp && canEdit && (
+              {table === 'students' && row.status === 'Enrolled' && !isPaymentConfirmed(row.payment) && onMoveToFollowUp && canAdmissions && (
                 <Button
                   size="sm"
                   variant="soft"
@@ -566,7 +591,7 @@ export function RecordDetail({
                       className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        {canEdit ? (
+                        {canAttendancePerm ? (
                           <button
                             type="button"
                             onClick={() => setModal({ type: 'record', table: 'slots', record: sl })}
@@ -606,15 +631,56 @@ export function RecordDetail({
         {table === 'teachers' && teacherSummary && (
           <div className="mt-5 space-y-3 rounded-xl border border-line bg-pale/60 p-3.5">
             <b className="block text-xs font-bold text-ink">Teaching Schedule</b>
+            <div className="rounded-lg border border-line bg-white px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <b className="text-[11px] font-bold text-ink">Weekly Working Hours (PKT)</b>
+                {teacherSummary.teachingHoursLabel ? (
+                  <span className="rounded bg-mint px-1.5 py-0.5 text-[10px] font-bold text-brand">Hours saved</span>
+                ) : (
+                  <span className="rounded bg-pale px-1.5 py-0.5 text-[10px] font-bold text-muted">Not set — flexible</span>
+                )}
+              </div>
+              {teacherSummary.teachingHoursLabel ? (
+                <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {WEEKDAYS.map((day) => {
+                    const h = teacherSummary.teachingHours?.[day];
+                    const label = !(day in (teacherSummary.teachingHours || {}))
+                      ? 'Flexible'
+                      : h === null
+                        ? 'Off'
+                        : `${formatClock(h.from)}–${formatClock(h.to)}`;
+                    return (
+                      <div key={day} className="flex items-center justify-between gap-2 rounded-md border border-line bg-pale/60 px-2 py-1 text-[11px]">
+                        <span className="font-semibold text-ink">{day}</span>
+                        <span className={h === null ? 'font-bold text-danger' : 'text-muted'}>{label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                  No fixed hours saved yet. Bookings for this teacher are checked only against their existing classes and demos.
+                </p>
+              )}
+              {canTeachersPerm && (
+                <button
+                  type="button"
+                  onClick={() => setModal({ type: 'record', table: 'teachers', record: row })}
+                  className="mt-2 text-[11px] font-semibold text-brand-2 hover:text-brand hover:underline"
+                >
+                  Edit weekly hours
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-line bg-white py-2">
                 <b className="block font-display text-sm text-brand">
-                  {teacherSummary.students.length}
+                  {teacherStudents.length}
                 </b>
                 <span className="text-[10px] text-muted">Students</span>
               </div>
               <div className="rounded-lg border border-line bg-white py-2">
-                <b className="block font-display text-sm text-ink">{teacherSummary.slots.length}</b>
+                <b className="block font-display text-sm text-ink">{teacherSlots.length}</b>
                 <span className="text-[10px] text-muted">Weekly classes</span>
               </div>
               <div className="rounded-lg border border-line bg-white py-2">
@@ -644,32 +710,173 @@ export function RecordDetail({
                 <span className="text-[10px] text-muted">Punctuality</span>
               </div>
             </div>
-            {teacherSummary.students.length > 0 && (
-              <div>
-                <span className="mb-1.5 block text-[11px] font-semibold text-muted">
-                  Assigned Students
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {teacherSummary.students.map((st) =>
-                    go ? (
-                      <button
-                        key={st.id}
-                        type="button"
-                        onClick={() => openStudent(st.id || st.name)}
-                        className="rounded-md border border-line bg-white px-2 py-1 text-[11px] font-medium text-brand-2 transition hover:border-brand/30 hover:bg-mint/40 hover:text-brand"
-                      >
-                        {st.name}
-                      </button>
-                    ) : (
-                      <span
-                        key={st.id}
-                        className="rounded-md border border-line bg-white px-2 py-1 text-[11px] font-medium text-ink"
-                      >
-                        {st.name}
-                      </span>
-                    )
-                  )}
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-line bg-pale p-0.5" role="tablist" aria-label="Teacher students and classes">
+              {[
+                ['students', `Students (${teacherStudents.length})`],
+                ['classes', `Classes (${teacherSlots.length})`],
+                ['demos', `Demos (${teacherDemos.length})`],
+              ].map(([tabKey, label]) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={teacherDetailTab === tabKey}
+                  onClick={() => setTeacherDetailTab(tabKey)}
+                  className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${teacherDetailTab === tabKey ? 'bg-white text-brand shadow-xs' : 'text-muted hover:text-ink'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {teacherDetailTab === 'students' && (
+              <div className="space-y-2">
+                <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5">
+                  <Search size={13} className="shrink-0 text-muted" />
+                  <input
+                    value={teacherStudentQuery}
+                    onChange={(e) => setTeacherStudentQuery(e.target.value)}
+                    placeholder="Search students…"
+                    className="w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted"
+                  />
                 </div>
+                {teacherStudents.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No students assigned to this teacher yet. Students appear here automatically when they are enrolled with this teacher or have weekly classes with them.
+                  </p>
+                ) : filteredTeacherStudents.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs text-muted">No assigned students match this search.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredTeacherStudents.map((st) => {
+                      const stSlots = teacherSlots.filter(
+                        (sl) => (st.id && sl.studentId === st.id) || normalize(sl.studentName) === normalize(st.name)
+                      );
+                      const inner = (
+                        <>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-mint text-[11px] font-bold text-brand">
+                              {String(st.name || '?')[0]?.toUpperCase()}
+                            </span>
+                            <span className="min-w-0">
+                              <b className="block truncate text-xs font-semibold text-ink">
+                                <EntityHover kind="student" name={st.name} studentId={st.id} data={data} onOpen={openStudent}>
+                                  {st.name}
+                                </EntityHover>
+                              </b>
+                              <small className="block truncate text-[11px] text-muted">
+                                {[st.course, st.plan, `${stSlots.length} weekly class${stSlots.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · ')}
+                              </small>
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {st.payment && <Badge status={st.payment} className="px-1.5 py-0 text-[10px]">{st.payment}</Badge>}
+                            {st.status && st.status !== 'Enrolled' && <Badge status={st.status} className="px-1.5 py-0 text-[10px]">{st.status}</Badge>}
+                            <ExternalLink size={12} className="text-muted" />
+                          </span>
+                        </>
+                      );
+                      return go ? (
+                        <button
+                          key={st.id || st.name}
+                          type="button"
+                          onClick={() => openStudent(st.id || st.name)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-2 text-left transition hover:border-brand/30 hover:bg-mint/25"
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div key={st.id || st.name} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-2">
+                          {inner}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {teacherDetailTab === 'classes' && (
+              <div className="space-y-2" role="tabpanel" aria-label="Teacher weekly classes">
+                <select
+                  value={teacherClassDay}
+                  onChange={(e) => setTeacherClassDay(e.target.value)}
+                  className="h-8 w-full rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2"
+                  aria-label="Filter classes by day"
+                >
+                  <option value="All">All days</option>
+                  {WEEKDAYS.map((day) => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+                {teacherSlots.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No weekly classes for this teacher yet. Classes appear here automatically from the weekly schedule.
+                  </p>
+                ) : filteredTeacherSlots.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs text-muted">No classes on this day.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {filteredTeacherSlots.map((sl) => (
+                      <div key={sl.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          {go ? (
+                            <span className="min-w-0 truncate font-semibold text-ink">
+                              <EntityHover kind="student" name={sl.studentDisplayName} studentId={sl.student?.id || sl.studentId} data={data} onOpen={openStudent}>
+                                {sl.studentDisplayName}
+                              </EntityHover>
+                            </span>
+                          ) : (
+                            <b className="min-w-0 truncate font-semibold text-ink">{sl.studentDisplayName}</b>
+                          )}
+                          <Badge status={sl.status} className="px-1.5 py-0 text-[10px]">{sl.status || 'Active'}</Badge>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                          <span className="truncate">
+                            {[sl.weekday, sl.student?.course, sl.student?.plan].filter(Boolean).join(' · ')}
+                          </span>
+                          <TimeTag t={sl.time} compact />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {go && (
+                  <button
+                    type="button"
+                    onClick={() => go('Schedule', { scheduleTab: 'Weekly' })}
+                    className="w-full rounded-lg border border-line bg-white px-2.5 py-2 text-center text-[11px] font-semibold text-brand-2 transition hover:border-brand/30 hover:bg-mint/25 hover:text-brand"
+                  >
+                    Open full weekly schedule
+                  </button>
+                )}
+              </div>
+            )}
+
+            {teacherDetailTab === 'demos' && (
+              <div className="space-y-1.5" role="tabpanel" aria-label="Teacher upcoming demos">
+                {teacherDemos.length === 0 ? (
+                  <p className="rounded-lg border border-line bg-white px-3 py-3 text-xs leading-relaxed text-muted">
+                    No upcoming demos assigned to this teacher.
+                  </p>
+                ) : (
+                  teacherDemos.map((dm) => (
+                    <div key={dm.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <b className="min-w-0 truncate font-semibold text-ink">
+                          <EntityHover kind="demo" name={dm.name} demoId={dm.id} data={data} onOpen={(rec) => go && go('Demos', { selected: rec })}>
+                            {dm.name || 'Demo student'}
+                          </EntityHover>
+                        </b>
+                        <Badge status={dm.status} className="px-1.5 py-0 text-[10px]">{dm.status || 'Scheduled'}</Badge>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted">
+                        <span>{prettyDate(dm.date)}</span>
+                        <TimeTag t={dm.time} compact />
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>
@@ -705,7 +912,7 @@ export function RecordDetail({
         {/* Field List */}
         <div className="mt-5 divide-y divide-line">
           {cfg.fields.map(([key, label]) =>
-            row[key] !== undefined && row[key] !== '' ? (
+            !(table === 'teachers' && key === 'id') && row[key] !== undefined && row[key] !== '' ? (
               <div key={key} className="py-2.5">
                 <span className="block text-[11px] font-medium text-muted">{label}</span>
                 <b className="mt-0.5 block break-words text-xs font-semibold text-ink">
@@ -725,32 +932,26 @@ export function RecordDetail({
                       <ExternalLink size={11} className="shrink-0" />
                     </button>
                   ) : ['teacher', 'backup1', 'backup2', 'backup3'].includes(key) && table !== 'teachers' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openTeacher(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="teacher" name={row[key]} data={data} onOpen={openTeacher}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : ['student', 'studentName'].includes(key) && table !== 'students' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openStudent(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="student" name={row[key]} data={data} onOpen={openStudent}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : key === 'relatedTo' && go ? (
-                    <button
-                      type="button"
-                      onClick={() => openRelatedPerson(row[key])}
-                      className="inline-flex items-center gap-1 text-left text-brand underline-offset-2 hover:underline"
-                    >
-                      <span>{row[key]}</span>
-                      <ExternalLink size={11} className="shrink-0" />
-                    </button>
+                    <span className="inline-flex items-center gap-1 text-left">
+                      <EntityHover kind="student" name={row[key]} data={data} onOpen={openRelatedPerson}>
+                        {row[key]}
+                      </EntityHover>
+                      <ExternalLink size={11} className="shrink-0 text-muted" />
+                    </span>
                   ) : key === 'zoom' && table !== 'zoom' && go ? (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
@@ -982,16 +1183,14 @@ export function RecordDetail({
   );
 
   return (
-    <>
-      {/* Desktop Sticky Sidebar Panel */}
-      <aside className="sticky top-20 hidden h-[calc(100dvh-156px)] min-h-[320px] flex-col overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.05)] xl:flex">
-        {content}
-      </aside>
-
-      {/* Mobile / Tablet Slide-Over Drawer */}
-      <SlideOverDrawer open onClose={onClose} breakpointClass="xl:hidden" lockOnlyBelowXl>
-        {content}
-      </SlideOverDrawer>
-    </>
+    <ModalShell
+      eyebrow="Details"
+      title={displayName}
+      sub={`${cfg.singular}${row.status ? ` · ${row.status}` : ''}`}
+      onClose={onClose}
+      maxWidth="max-w-[640px]"
+    >
+      {content}
+    </ModalShell>
   );
 }

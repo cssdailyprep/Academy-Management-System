@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Copy, Undo2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, AlertTriangle, Check, Copy, Info, LoaderCircle, Undo2, X } from 'lucide-react';
 import { gmtClock, pktClock, statusBadgeClass } from '../lib/constants.js';
 
 export function Button({
@@ -343,15 +343,28 @@ export function CopyChip({ value, label, className = '' }) {
   const [copied, setCopied] = useState(false);
   const text = String(value || '').trim();
   if (!text) return <span className="text-muted">—</span>;
-  const copy = (e) => {
+  const copy = async (e) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1400);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // clipboard unavailable — full value stays visible via title tooltip
+    }
   };
   return (
-    <span className={`inline-flex max-w-full items-center gap-1.5 ${className}`}>
-      <span className="truncate tabular-nums">{label || text}</span>
+    <span className={`inline-flex min-w-0 max-w-full items-center gap-1 ${className}`} title={label || text}>
+      <span className="min-w-0 flex-1 truncate tabular-nums">{label || text}</span>
       <button
         type="button"
         onClick={copy}
@@ -466,12 +479,71 @@ export function SortableTh({
   );
 }
 
-export function Toast({ message, onUndo, undoLabel = 'Undo', onDismiss }) {
+const TOAST_STYLES = {
+  success: { wrap: 'border-brand/30 bg-brand text-white', icon: Check, iconCls: 'text-mint' },
+  error: { wrap: 'border-danger/40 bg-danger text-white', icon: AlertTriangle, iconCls: 'text-white' },
+  warning: { wrap: 'border-gold/40 bg-[#8a6d1f] text-white', icon: AlertTriangle, iconCls: 'text-white' },
+  info: { wrap: 'border-brand-2/40 bg-brand-2 text-white', icon: Info, iconCls: 'text-white' },
+  loading: { wrap: 'border-brand-2/40 bg-brand-2 text-white', icon: LoaderCircle, iconCls: 'animate-spin text-white' },
+};
+
+export function Toast({
+  message,
+  kind = 'success',
+  toastId,
+  onUndo,
+  undoLabel = 'Undo',
+  onRetry,
+  onDismiss,
+  durationMs,
+}) {
+  const [visible, setVisible] = useState(Boolean(message));
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    if (!message) {
+      setVisible(false);
+      return undefined;
+    }
+    setVisible(true);
+    const ms =
+      typeof durationMs === 'number' && durationMs > 0
+        ? durationMs
+        : kind === 'error'
+          ? 6500
+          : kind === 'warning'
+            ? 5000
+            : onUndo
+              ? 6000
+              : kind === 'loading'
+                ? 0
+                : 3500;
+    if (!ms) return undefined;
+    timerRef.current = setTimeout(() => {
+      setVisible(false);
+      onDismiss?.();
+    }, ms);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [message, kind, toastId]);
+
   if (!message) return null;
+
+  const style = TOAST_STYLES[kind] || TOAST_STYLES.success;
+  const Icon = style.icon;
+
   return (
-    <div className="fixed bottom-[4.5rem] left-1/2 z-[80] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:bottom-5">
-      <Check size={15} className="shrink-0 text-mint" />
-      <span className="truncate">{message}</span>
+    <div
+      role={kind === 'error' ? 'alert' : 'status'}
+      aria-live={kind === 'error' ? 'assertive' : 'polite'}
+      className={`flex max-w-[calc(100vw-24px)] items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg transition-all duration-300 ${
+        visible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
+      } ${style.wrap}`}
+    >
+      <Icon size={15} className={`shrink-0 ${style.iconCls}`} aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">{message}</span>
       {onUndo && (
         <button
           type="button"
@@ -482,16 +554,84 @@ export function Toast({ message, onUndo, undoLabel = 'Undo', onDismiss }) {
           {undoLabel}
         </button>
       )}
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/30"
+        >
+          Retry
+        </button>
+      )}
       {onDismiss && (
         <button
           type="button"
-          onClick={onDismiss}
+          onClick={() => {
+            setVisible(false);
+            onDismiss();
+          }}
           className="grid size-5 shrink-0 place-items-center rounded text-white/75 transition hover:bg-white/15 hover:text-white"
           aria-label="Dismiss notification"
         >
           <X size={12} />
         </button>
       )}
+    </div>
+  );
+}
+
+const MAX_VISIBLE_TOASTS = 3;
+
+export function ToastStack({ toasts = [], onDismiss, onUndo, onRetry }) {
+  const visible = (toasts || []).filter(Boolean).slice(-MAX_VISIBLE_TOASTS);
+  if (!visible.length) return null;
+  return (
+    <div className="pointer-events-none fixed bottom-[4.5rem] left-1/2 z-[80] flex w-full max-w-[calc(100vw-24px)] -translate-x-1/2 flex-col items-center gap-2 lg:bottom-5">
+      {visible.map((t) => (
+        <div key={t.id} className="pointer-events-auto flex w-full justify-center">
+          <Toast
+            toastId={t.id}
+            message={t.message}
+            kind={t.kind || 'success'}
+            durationMs={t.durationMs}
+            onUndo={t.onUndo ? () => onUndo?.(t) : undefined}
+            onRetry={t.onRetry ? () => onRetry?.(t) : undefined}
+            onDismiss={() => onDismiss?.(t.id)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function TableSkeleton({ rows = 6, cols = 5 }) {
+  return (
+    <div className="space-y-2 p-4" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, r) => (
+        <div key={r} className="flex items-center gap-3">
+          {Array.from({ length: cols }).map((__, c) => (
+            <div
+              key={c}
+              className="h-3.5 animate-pulse rounded bg-pale"
+              style={{ flex: c === 0 ? 1.6 : 1 }}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function CardSkeleton({ lines = 4 }) {
+  return (
+    <div className="space-y-2.5 rounded-xl border border-line bg-white p-4" aria-hidden="true">
+      {Array.from({ length: lines }).map((_, i) => (
+        <div
+          key={i}
+          className="h-3.5 animate-pulse rounded bg-pale"
+          style={{ width: `${92 - i * 9}%` }}
+        />
+      ))}
     </div>
   );
 }

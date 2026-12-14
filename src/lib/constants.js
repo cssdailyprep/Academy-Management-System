@@ -511,7 +511,7 @@ export const TABLES = {
     fields: [
       ['name', 'Name', 'text', true],
       ['email', 'Email', 'email', true],
-      ['role', 'Role', 'select', 'Admin|Manager|Attendance'],
+      ['role', 'Role', 'select', 'Admin|Manager|Attendance|Teacher|Viewer'],
       ['status', 'Status', 'select', 'Active|Disabled|Invited'],
     ],
   },

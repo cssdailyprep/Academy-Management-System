@@ -16,6 +16,7 @@ import { WEEKDAYS, normalize, prettyDate, shiftDate, todayISO } from '../lib/con
 import { sortItems, toggleSortState } from '../lib/sorting.js';
 import { getDaySessions } from '../lib/syncEngine.js';
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
+import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
 const SCHEDULE_SORTS = {
@@ -56,11 +57,13 @@ export function SchedulePage({
   onCreateSessionFromTemplate,
   onApproveSlot,
   onDeleteSlot,
+  onOpenQuickView,
   exportTable,
   fileRef,
   askPrompt,
 }) {
-  const { canEdit } = usePermissions();
+  const { canEdit, can } = usePermissions();
+  const canSchedule = can ? can('attendance') : canEdit;
   const today = todayISO();
   const [tab, setTab] = useState(initialTab);
 
@@ -193,7 +196,7 @@ export function SchedulePage({
                 </Button>
               </>
             )}
-            {canEdit && (
+            {canSchedule && (
               <Button
                 variant="primary"
                 onClick={() =>
@@ -351,7 +354,7 @@ export function SchedulePage({
                 title={`Nothing scheduled for ${prettyDate(date)}`}
                 sub="Add a class booking, book a demo, or change the teacher filter."
                 action={
-                  canEdit ? (
+                  canSchedule ? (
                     <Button variant="secondary" onClick={() => setModal({ type: 'quick-add' })}>
                       <Plus size={14} /> Add Class / Demo
                     </Button>
@@ -368,13 +371,11 @@ export function SchedulePage({
                         <div>
                           <div className="flex items-center gap-2">
                             {go && x.name ? (
-                              <button
-                                type="button"
-                                onClick={() => openStudentOrDemo(x)}
-                                className="text-left text-sm font-bold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
-                                {x.name}
-                              </button>
+                              <span className="text-sm font-bold text-ink">
+                                <EntityHover kind={x.kind === 'Demo' ? 'demo' : 'student'} name={x.name} studentId={x.studentId || x.student} demoId={x.kind === 'Demo' ? x.id : undefined} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(x))}>
+                                  {x.name}
+                                </EntityHover>
+                              </span>
                             ) : (
                               <b className="text-sm font-bold text-ink">{x.name || '—'}</b>
                             )}
@@ -383,13 +384,9 @@ export function SchedulePage({
                           <div className="mt-1 text-xs text-muted">
                             Teacher:{' '}
                             {x.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(x.teacher)}
-                                className="text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={x.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {x.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               x.teacher || 'Unassigned'
                             )}
@@ -422,8 +419,8 @@ export function SchedulePage({
                 </div>
 
                 {/* Desktop Table */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full border-collapse text-left text-xs">
+                <div className="hidden overflow-hidden md:block">
+                  <table className="w-full table-fixed border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                         <SortableTh label="Time" sortKey="time" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -445,26 +442,18 @@ export function SchedulePage({
                           </td>
                           <td className="px-4 py-3 font-semibold text-ink">
                             {go && x.name ? (
-                              <button
-                                type="button"
-                                onClick={() => openStudentOrDemo(x)}
-                                className="text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind={x.kind === 'Demo' ? 'demo' : 'student'} name={x.name} studentId={x.studentId || x.student} demoId={x.kind === 'Demo' ? x.id : undefined} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(x))}>
                                 {x.name}
-                              </button>
+                              </EntityHover>
                             ) : (
                               x.name || '—'
                             )}
                           </td>
                           <td className="px-4 py-3 text-muted">
                             {x.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(x.teacher)}
-                                className="text-left text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={x.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {x.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               x.teacher || 'Unassigned'
                             )}
@@ -578,32 +567,22 @@ export function SchedulePage({
                               )}
                             </div>
                             {go && slot.studentName ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openStudentOrDemo(slot);
-                                }}
-                                className="mt-0.5 block max-w-full truncate text-left text-xs font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
-                                {slot.studentName}
-                              </button>
+                              <span className="mt-0.5 block max-w-full truncate text-xs font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
+                                <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
+                                  {slot.studentName}
+                                </EntityHover>
+                              </span>
                             ) : (
                               <b className="mt-0.5 block truncate text-xs font-semibold text-ink">
                                 {slot.studentName}
                               </b>
                             )}
                             {slot.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openTeacher(slot.teacher);
-                                }}
-                                className="block max-w-full truncate text-left text-[11px] text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
-                                {slot.teacher}
-                              </button>
+                              <span className="block max-w-full truncate text-[11px]" onClick={(e) => e.stopPropagation()}>
+                                <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                  {slot.teacher}
+                                </EntityHover>
+                              </span>
                             ) : (
                               <small className="block truncate text-[11px] text-muted">
                                 {slot.teacher || 'No teacher'}
@@ -629,7 +608,7 @@ export function SchedulePage({
                 title="No weekly classes match"
                 sub="Add a weekly class or clear your search filter."
                 action={
-                  canEdit ? (
+                  canSchedule ? (
                     <Button variant="primary" onClick={() => setModal({ type: 'record', table: 'slots' })}>
                       <Plus size={14} /> Add Weekly Class
                     </Button>
@@ -644,13 +623,11 @@ export function SchedulePage({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           {go && slot.studentName ? (
-                            <button
-                              type="button"
-                              onClick={() => openStudentOrDemo(slot)}
-                              className="truncate text-left text-sm font-bold text-ink underline-offset-2 hover:text-brand hover:underline"
-                            >
-                              {slot.studentName}
-                            </button>
+                            <span className="truncate text-sm font-bold text-ink">
+                              <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
+                                {slot.studentName}
+                              </EntityHover>
+                            </span>
                           ) : (
                             <b className="truncate text-sm font-bold text-ink">{slot.studentName}</b>
                           )}
@@ -659,20 +636,16 @@ export function SchedulePage({
                         <div className="mt-1 text-xs text-muted">
                           {slot.weekday} · <TimeTag t={slot.time} compact /> ·{' '}
                           {slot.teacher && go ? (
-                            <button
-                              type="button"
-                              onClick={() => openTeacher(slot.teacher)}
-                              className="text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                            >
+                            <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                               {slot.teacher}
-                            </button>
+                            </EntityHover>
                           ) : (
                             slot.teacher || 'Unassigned'
                           )}
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        {canEdit && (
+                        {canSchedule && (
                           <>
                             <Button
                               size="sm"
@@ -691,8 +664,8 @@ export function SchedulePage({
                   ))}
                 </div>
 
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full border-collapse text-left text-xs">
+                <div className="hidden overflow-hidden md:block">
+                  <table className="w-full table-fixed border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                         <SortableTh label="Student" sortKey="studentName" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
@@ -708,13 +681,9 @@ export function SchedulePage({
                         <tr key={slot.id} className="hover:bg-pale/50">
                           <td className="px-4 py-3 font-semibold text-ink">
                             {go && slot.studentName ? (
-                              <button
-                                type="button"
-                                onClick={() => openStudentOrDemo(slot)}
-                                className="text-left font-semibold text-ink underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
                                 {slot.studentName}
-                              </button>
+                              </EntityHover>
                             ) : (
                               slot.studentName
                             )}
@@ -722,13 +691,9 @@ export function SchedulePage({
                           </td>
                           <td className="px-4 py-3 text-ink">
                             {slot.teacher && go ? (
-                              <button
-                                type="button"
-                                onClick={() => openTeacher(slot.teacher)}
-                                className="text-left text-brand-2 underline-offset-2 hover:text-brand hover:underline"
-                              >
+                              <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                 {slot.teacher}
-                              </button>
+                              </EntityHover>
                             ) : (
                               slot.teacher || '—'
                             )}
@@ -756,7 +721,7 @@ export function SchedulePage({
                                   <Check size={13} /> Activate
                                 </Button>
                               )}
-                              {canEdit && (
+                              {canSchedule && (
                                 <>
                                   <Button
                                     size="sm"

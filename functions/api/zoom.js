@@ -250,6 +250,61 @@ async function requireAdmin(request, env) {
   return { ok: true, user };
 }
 
+// Verify the caller is a signed-in, active team member whose role may use
+// Zoom meeting actions (Admin/Manager, or a custom teachers permission).
+// Returns { ok, status, error } like requireAdmin. GET/read actions stay
+// open only because the app only calls them after sign-in; every POST
+// mutation goes through this gate.
+async function requireZoomUser(request, env) {
+  const base = supabaseBase(env);
+  const anon = clean(env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY);
+  if (!base || !anon || !clean(env.SUPABASE_SERVICE_ROLE_KEY)) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Sign-in is not configured on this deployment. Ask your administrator to add the academy keys.',
+    };
+  }
+  const header = request.headers.get('authorization') || '';
+  const token = header.replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    return { ok: false, status: 401, error: 'Sign in to use Zoom meetings.' };
+  }
+  const userRes = await fetch(`${base}/auth/v1/user`, {
+    headers: { apikey: anon, Authorization: `Bearer ${token}` },
+  });
+  if (!userRes.ok) {
+    return { ok: false, status: 401, error: 'Your sign-in expired. Sign in again to use Zoom meetings.' };
+  }
+  const user = await userRes.json().catch(() => null);
+  if (!user?.id) {
+    return { ok: false, status: 401, error: 'Your sign-in expired. Sign in again to use Zoom meetings.' };
+  }
+  const memberRes = await fetch(
+    `${base}/rest/v1/academy_members?user_id=eq.${encodeURIComponent(
+      user.id
+    )}&select=role,status,permissions`,
+    { headers: serviceHeaders(env) }
+  );
+  const rows = memberRes.ok ? await memberRes.json().catch(() => []) : [];
+  const member = Array.isArray(rows) ? rows[0] : null;
+  const active = !member?.status || /active/i.test(member.status);
+  if (!member || !active) {
+    return { ok: false, status: 403, error: 'Your account cannot use Zoom meetings. Ask an Admin for access.' };
+  }
+  const role = String(member.role || '');
+  const perms = member.permissions && typeof member.permissions === 'object' ? member.permissions : {};
+  const hasTeachers = perms.teachers === true;
+  if (!['Admin', 'Manager'].includes(role) && !hasTeachers) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Your account access does not include Zoom meetings. Ask an Admin to update your permissions.',
+    };
+  }
+  return { ok: true, user, member };
+}
+
 async function saveStoredSettings(env, values) {
   const base = supabaseBase(env);
   if (!base || !clean(env.SUPABASE_SERVICE_ROLE_KEY)) {
@@ -510,6 +565,10 @@ async function handleZoomRequest({ request, env = {}, pathname = '/api/zoom' }) 
       const action = clean(body.action);
       if (action === 'connect') return await handleConnect(request, env, body);
       if (action === 'disconnect') return await handleDisconnect(request, env);
+      // Every other Zoom mutation requires a signed-in member with Zoom
+      // (Teachers & Zoom) access — verified server-side from the token.
+      const zoomAuth = await requireZoomUser(request, env);
+      if (!zoomAuth.ok) return jsonResponse({ ok: false, error: zoomAuth.error }, zoomAuth.status);
       if (action === 'create_meeting') return await handleCreateMeeting(request, env, body);
       if (action === 'update_meeting') {
         if (!body.meetingId) return jsonResponse({ ok: false, error: 'meetingId is required.' }, 400);
