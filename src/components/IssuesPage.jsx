@@ -20,6 +20,7 @@ const TYPE_TABS = [
   ['regular-regular', 'Regular vs Regular'],
   ['demo-regular', 'Demo vs Regular'],
   ['demo-demo', 'Demo vs Demo'],
+  ['outside-hours', 'Outside Teacher Hours'],
 ];
 
 export function IssuesPage({
@@ -40,16 +41,19 @@ export function IssuesPage({
     let regularRegular = 0;
     let demoRegular = 0;
     let demoDemo = 0;
+    let outsideHours = 0;
     for (const c of conflicts) {
       if (c.type === 'regular-regular') regularRegular++;
       else if (c.type === 'demo-regular') demoRegular++;
       else if (c.type === 'demo-demo') demoDemo++;
+      else if (c.type === 'outside-hours') outsideHours++;
     }
     return {
       total: conflicts.length,
       regularRegular,
       demoRegular,
       demoDemo,
+      outsideHours,
     };
   }, [conflicts]);
 
@@ -158,12 +162,14 @@ export function IssuesPage({
           require a completely free 1-hour window. Exceptions: (1) for a <b>demo</b>, mark an absent regular
           student <b>Absent</b> or <b>Excused</b> first; (2) for <b>siblings or relatives studying together</b>,
           record their relation + notes and confirm before sharing one teacher at the exact same time (separate-study
-          siblings need separate teachers or 1-hour windows).
+          siblings need separate teachers or 1-hour windows). Teachers with saved <b>weekly working hours</b> can only be
+          booked inside those hours for that weekday — existing bookings outside them appear here under{' '}
+          <b>Outside Teacher Hours</b> for you to review and fix.
         </div>
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatCard
           label="Total Conflicts"
           value={counts.total}
@@ -195,6 +201,14 @@ export function IssuesPage({
           icon={Video}
           tint="rose"
           onClick={() => setTypeFilter('demo-demo')}
+        />
+        <StatCard
+          label="Outside Teacher Hours"
+          value={counts.outsideHours}
+          delta="Booked outside saved weekly hours"
+          icon={CalendarClock}
+          tint="gold"
+          onClick={() => setTypeFilter('outside-hours')}
         />
       </div>
 
@@ -306,6 +320,31 @@ export function IssuesPage({
                   {renderBookingSide(conflict.itemA, 'Booking 1')}
                   {renderBookingSide(conflict.itemB, 'Booking 2')}
                 </div>
+
+                {conflict.type === 'outside-hours' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-3 py-2 text-xs text-[#755d34]">
+                    <span>
+                      {conflict.hoursViolation ||
+                        `${conflict.itemA.name} is booked outside ${conflict.teacher}’s working hours for ${conflict.weekday}s.`}
+                      {conflict.teacherHoursLabel && (
+                        <>
+                          {' '}
+                          Saved hours: <b>{conflict.teacherHoursLabel}</b> PKT.
+                        </>
+                      )}{' '}
+                      Move this booking inside the teacher’s hours, or update the teacher’s weekly hours if they changed.
+                    </span>
+                    {canEdit && conflict.itemA.record && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setModal({ type: 'record', table: conflict.itemA.table, record: conflict.itemA.record })}
+                      >
+                        <Pencil size={12} /> Edit Booking
+                      </Button>
+                    )}
+                  </div>
+                )}
 
                 {conflict.canFreeByAbsence && conflict.absenceTarget && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-3 py-2 text-xs text-[#755d34]">

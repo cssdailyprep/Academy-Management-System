@@ -33,8 +33,12 @@ import {
   checkTeacherWeeklyAvailability,
   findAvailableTeachers,
   findStudentFor,
+  formatWeeklyHours,
+  getTeacherWeeklyHours,
   getStudentMissingEnrollmentFields,
   isPaymentConfirmed,
+  normalizeWeeklyHours,
+  parseWeeklyHoursText,
   validateSharedIntent,
 } from '../lib/syncEngine.js';
 import { getAllCourseTitles } from '../lib/courses.js';
@@ -73,6 +77,15 @@ function aliasMatch(t, k, source) {
   };
   if (t === 'slots' && k === 'studentName' && normalize(source) === 'student') return true;
   return (aliases[t]?.[k] || []).some((a) => normalize(a) === normalize(source));
+}
+
+function pktClockSafe(t) {
+  const m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return t || '';
+  const h = Number(m[1]) % 24;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
 }
 
 export function QuickAddModal({ setModal, onClose }) {
@@ -179,6 +192,53 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
   const selectedDays = useMemo(() => parseWeekdays(values.days), [values.days]);
   const [showFreeTeachers, setShowFreeTeachers] = useState(true);
 
+  const studentDayTimes = useMemo(() => {
+    if (table !== 'students') return null;
+    const raw =
+      values.dayTimes && typeof values.dayTimes === 'object' && !Array.isArray(values.dayTimes) ? values.dayTimes : {};
+    // Seed from this student's existing weekly slots so a student who runs
+    // Monday 3 PM / Tuesday 6 PM opens with those exact times (and saving an
+    // unrelated field never overwrites them with the single shared time).
+    const stuId = values._existing || values.id || '';
+    const stuNorm = normalize(values.name);
+    const slotTimes = {};
+    if (stuId || stuNorm) {
+      for (const sl of data.slots || []) {
+        if (
+          ['Active', 'Review'].includes(sl.status) &&
+          sl.weekday &&
+          sl.time &&
+          ((stuId && sl.studentId === stuId) || (stuNorm && normalize(sl.studentName) === stuNorm))
+        ) {
+          slotTimes[sl.weekday] = sl.time;
+        }
+      }
+    }
+    const out = {};
+    for (const day of selectedDays) {
+      out[day] = raw[day] || slotTimes[day] || values.time || '';
+    }
+    return out;
+  }, [table, values.dayTimes, values.time, values._existing, values.id, values.name, selectedDays, data.slots]);
+
+  const setStudentDayTime = (day, time) => {
+    setValues((prev) => {
+      const current =
+        prev.dayTimes && typeof prev.dayTimes === 'object' && !Array.isArray(prev.dayTimes) ? { ...prev.dayTimes } : {};
+      if (time) current[day] = time;
+      else delete current[day];
+      const cleaned = {};
+      for (const wd of WEEKDAYS) {
+        if (current[wd]) cleaned[wd] = current[wd];
+      }
+      const next = { ...prev, dayTimes: cleaned };
+      if (!prev.time && time && !Object.values(cleaned).some((v) => v !== time)) next.time = time;
+      else if (prev.time && time && prev.time === Object.values(cleaned)[0]) next.time = time;
+      if (!prev.time && time) next.time = time;
+      return next;
+    });
+  };
+
   const freeTeachers = useMemo(() => {
     if (!['demos', 'students', 'slots', 'sessions'].includes(table)) return [];
     if (!values.time) return [];
@@ -189,6 +249,7 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
       date: table === 'demos' || table === 'sessions' ? values.date : '',
       weekday: table === 'slots' ? values.weekday : '',
       weekdays: table === 'students' ? selectedDays : [],
+      dayTimes: table === 'students' && studentDayTimes && Object.keys(studentDayTimes).length ? studentDayTimes : null,
       time: values.time,
       end: values.end || '',
       duration: Number(values.duration) || 30,
@@ -197,7 +258,7 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
       excludeStudentId: table === 'slots' ? values.studentId || '' : values._existing || values.id || '',
       excludeStudentName: table === 'slots' ? values.studentName || '' : values.name || '',
     }).filter((t) => t.available);
-  }, [table, data, values.time, values.date, values.end, values.weekday, values.duration, values.type, values.course, values._existing, values.id, values.name, values.studentId, values.studentName, selectedDays]);
+  }, [table, data, values.time, values.date, values.end, values.weekday, values.duration, values.type, values.course, values._existing, values.id, values.name, values.studentId, values.studentName, selectedDays, studentDayTimes]);
   const toggleDay = (day) => {
     const nextDays = selectedDays.includes(day)
       ? selectedDays.filter((d) => d !== day)
@@ -315,13 +376,34 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
         ];
       }
       if (!values.teacher || !values.time || !targetDays.length) return null;
-      return checkTeacherWeeklyAvailability(data, values.teacher, targetDays, values.time, 30, {
+      const baseCheck = checkTeacherWeeklyAvailability(data, values.teacher, targetDays, values.time, 30, {
         excludeStudentId: values._existing || values.id || '',
         excludeStudentName: values.name || '',
         effectiveFrom: values.joined || '',
         ignoreSameStudentSlots: true,
         candidateRecord: values,
       });
+      const dt =
+        values.dayTimes && typeof values.dayTimes === 'object' && !Array.isArray(values.dayTimes) && Object.values(values.dayTimes).some(Boolean)
+          ? values.dayTimes
+          : studentDayTimes && Object.values(studentDayTimes).some(Boolean) && Object.values(studentDayTimes).some((v, i) => v && v !== values.time)
+            ? studentDayTimes
+            : null;
+      if (!dt || !Object.values(dt).some(Boolean)) return baseCheck;
+      const perDayChecks = targetDays
+        .filter((day) => dt[day])
+        .map((day) =>
+          checkTeacherWeeklyAvailability(data, values.teacher, [day], dt[day], 30, {
+            excludeStudentId: values._existing || values.id || '',
+            excludeStudentName: values.name || '',
+            effectiveFrom: values.joined || '',
+            ignoreSameStudentSlots: true,
+            candidateRecord: values,
+          })
+        );
+      const bad = perDayChecks.find((c) => !c.available);
+      if (!bad) return { ...baseCheck, available: true, label: `Available · Per-day times fit (${targetDays.filter((d) => dt[d]).map((d) => `${d.slice(0, 3)} ${pktClockSafe(dt[d])}`).join(' · ')})` };
+      return bad;
     }
 
     if (table === 'intake') {
@@ -379,9 +461,45 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
   const inputCls =
     'mt-1.5 h-10 w-full rounded-lg border border-line bg-pale/50 px-3 text-xs text-ink outline-0 transition focus:border-brand-2 focus:bg-white focus:ring-2 focus:ring-mint';
 
+  const teacherHours = useMemo(
+    () => (table === 'teachers' ? getTeacherWeeklyHours(values) : null),
+    [table, values]
+  );
+  const setTeacherDayHours = (day, patch) => {
+    setValues((prev) => {
+      const current = normalizeWeeklyHours(prev.weeklyHours) || parseWeeklyHoursText(prev.availability) || {};
+      const next = { ...current };
+      if (patch === null) {
+        delete next[day];
+      } else if (patch === 'off') {
+        next[day] = null;
+      } else {
+        const existing = next[day] && typeof next[day] === 'object' ? next[day] : { from: '18:00', to: '22:00' };
+        next[day] = { ...existing, ...patch };
+      }
+      const cleaned = {};
+      for (const wd of WEEKDAYS) {
+        if (wd in next) cleaned[wd] = next[wd];
+      }
+      return { ...prev, weeklyHours: cleaned, availability: formatWeeklyHours(cleaned) };
+    });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isBlocked) return;
+    // Preserve existing per-day slot times: if the admin never touched the
+    // per-day editor, save the seeded dayTimes (from existing slots) instead
+    // of dropping them — syncEngine writes them back into the weekly slots.
+    if (
+      table === 'students' &&
+      studentDayTimes &&
+      Object.values(studentDayTimes).some(Boolean) &&
+      (!values.dayTimes || !Object.values(values.dayTimes).some(Boolean))
+    ) {
+      onSave(table, { ...values, dayTimes: studentDayTimes });
+      return;
+    }
     onSave(table, values);
   };
 
@@ -619,12 +737,144 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
           </div>
         )}
 
+        {table === 'teachers' && (
+          <div className="space-y-2 rounded-xl border border-brand/20 bg-mint/40 px-3 py-2.5 sm:col-span-2">
+            <b className="block text-[11px] font-bold text-brand">Weekly Working Hours (PKT)</b>
+            <p className="text-[11px] leading-relaxed text-ink">
+              Set the hours this teacher can take demos and classes on each day. Bookings outside these hours are
+              blocked automatically. Leave a day unset to keep it flexible, or mark it <b>Off</b> for a weekly day off.
+              Example: Monday 3–7 PM, other days 6–10 PM.
+            </p>
+            <div className="space-y-1.5">
+              {WEEKDAYS.map((day) => {
+                const dayHours = teacherHours && day in teacherHours ? teacherHours[day] : undefined;
+                const isOff = dayHours === null;
+                const isSet = dayHours !== undefined && !isOff;
+                return (
+                  <div key={day} className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white px-2.5 py-1.5">
+                    <span className="w-24 text-[11px] font-bold text-ink">{day}</span>
+                    <div className="flex rounded-md border border-line bg-pale p-0.5">
+                      {[
+                        ['work', 'Working'],
+                        ['off', 'Off'],
+                        ['unset', 'Not set'],
+                      ].map(([mode, label]) => {
+                        const active = mode === 'work' ? isSet : mode === 'off' ? isOff : dayHours === undefined;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              if (mode === 'work') setTeacherDayHours(day, isSet ? {} : { from: (dayHours && dayHours.from) || '18:00', to: (dayHours && dayHours.to) || '22:00' });
+                              else if (mode === 'off') setTeacherDayHours(day, 'off');
+                              else setTeacherDayHours(day, null);
+                            }}
+                            className={`rounded px-2 py-1 text-[10px] font-semibold transition ${
+                              active ? 'bg-white text-brand shadow-xs' : 'text-muted hover:text-ink'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isSet && (
+                      <span className="flex items-center gap-1.5 text-[11px] text-muted">
+                        <input
+                          type="time"
+                          value={dayHours.from}
+                          onChange={(e) => setTeacherDayHours(day, { from: e.target.value })}
+                          className="h-8 rounded-md border border-line bg-pale px-2 text-xs text-ink outline-0 focus:border-brand-2 focus:bg-white"
+                          aria-label={`${day} start time`}
+                        />
+                        <span>to</span>
+                        <input
+                          type="time"
+                          value={dayHours.to}
+                          onChange={(e) => setTeacherDayHours(day, { to: e.target.value })}
+                          className="h-8 rounded-md border border-line bg-pale px-2 text-xs text-ink outline-0 focus:border-brand-2 focus:bg-white"
+                          aria-label={`${day} end time`}
+                        />
+                        <span className="font-semibold text-brand">
+                          {pktClockSafe(dayHours.from)}–{pktClockSafe(dayHours.to)}
+                        </span>
+                      </span>
+                    )}
+                    {isOff && <span className="text-[11px] font-semibold text-danger">Day off — no classes or demos</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setValues((prev) => {
+                    const cleaned = {};
+                    for (const day of WEEKDAYS) cleaned[day] = day === 'Monday' ? { from: '15:00', to: '19:00' } : { from: '18:00', to: '22:00' };
+                    return { ...prev, weeklyHours: cleaned, availability: formatWeeklyHours(cleaned) };
+                  })
+                }
+                className="rounded-md border border-brand/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-brand transition hover:border-brand"
+              >
+                Apply example: Mon 3–7 PM, other days 6–10 PM
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setValues((prev) => {
+                    const cleaned = {};
+                    for (const day of WEEKDAYS) cleaned[day] = { from: '18:00', to: '22:00' };
+                    return { ...prev, weeklyHours: cleaned, availability: formatWeeklyHours(cleaned) };
+                  })
+                }
+                className="rounded-md border border-line bg-white px-2.5 py-1 text-[11px] font-semibold text-ink transition hover:border-brand/30"
+              >
+                Same hours every day (6–10 PM)
+              </button>
+            </div>
+            {teacherHours && (
+              <p className="text-[11px] font-semibold text-brand">
+                Saved hours preview: {formatWeeklyHours(teacherHours) || 'No specific days set — flexible every day.'}
+              </p>
+            )}
+          </div>
+        )}
+
         {table === 'students' && (
           <div className="flex items-start gap-2 rounded-xl border border-line bg-pale px-3 py-2.5 text-[11px] text-muted sm:col-span-2">
             <CircleHelp size={15} className="mt-0.5 shrink-0 text-brand-2" />
             <span>
               Selecting class days and a class time automatically sets up the student&apos;s weekly timetable and upcoming classes.
             </span>
+          </div>
+        )}
+
+        {table === 'students' && selectedDays.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-line bg-pale/60 px-3 py-2.5 sm:col-span-2">
+            <b className="block text-[11px] font-bold text-ink">Class Time Per Day (PKT)</b>
+            <p className="text-[11px] leading-relaxed text-muted">
+              Most students keep one time every day. If this teacher works different hours on different days, set each
+              day&apos;s own time here — for example Monday at 3:00 PM and Tuesday at 6:00 PM. Leave a day on the shared
+              class time above and it uses that time.
+            </p>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {selectedDays.map((day) => (
+                <label key={day} className="flex items-center gap-2 rounded-lg border border-line bg-white px-2.5 py-1.5">
+                  <span className="w-24 shrink-0 text-[11px] font-bold text-ink">{day}</span>
+                  <input
+                    type="time"
+                    value={studentDayTimes?.[day] || values.time || ''}
+                    onChange={(e) => setStudentDayTime(day, e.target.value)}
+                    className="h-8 min-w-0 flex-1 rounded-md border border-line bg-pale px-2 text-xs text-ink outline-0 focus:border-brand-2 focus:bg-white"
+                    aria-label={`${day} class time`}
+                  />
+                  {studentDayTimes?.[day] && values.time && studentDayTimes[day] !== values.time && (
+                    <span className="shrink-0 rounded bg-mint px-1.5 py-0.5 text-[10px] font-bold text-brand">Custom</span>
+                  )}
+                </label>
+              ))}
+            </div>
           </div>
         )}
 
@@ -723,7 +973,7 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
                         key={t.id}
                         type="button"
                         onClick={() => change('teacher', t.name)}
-                        title={t.subjects ? `Subjects: ${t.subjects}` : 'Click to assign teacher'}
+                        title={[t.subjects ? `Subjects: ${t.subjects}` : '', t.weeklyHoursLabel ? `Hours: ${t.weeklyHoursLabel}` : ''].filter(Boolean).join(' · ') || 'Click to assign teacher'}
                         className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
                           picked
                             ? 'border-brand bg-brand text-white'
@@ -733,6 +983,9 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
                         }`}
                       >
                         <span>{t.name}</span>
+                        {t.weeklyHoursLabel && !picked && (
+                          <span className="rounded bg-pale px-1 text-[9px] font-bold text-muted">{t.weeklyHoursLabel}</span>
+                        )}
                         {t.subjectMatch && !picked && (
                           <span className="rounded bg-white px-1 text-[9px] font-bold text-brand">Match</span>
                         )}

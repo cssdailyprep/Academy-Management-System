@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GraduationCap, UserRound, Video } from 'lucide-react';
 import { fmtFee, normalize, pktClock, prettyDate } from '../lib/constants.js';
+import { formatWeeklyHours, getTeacherWeeklyHours } from '../lib/syncEngine.js';
 import { Badge } from './ui.jsx';
 
 /**
@@ -67,6 +68,8 @@ export function entityPreviewRows(kind, rec, data) {
   if (kind === 'teacher') {
     push('Subjects', rec.subjects);
     push('Languages', rec.languages);
+    const hoursLabel = formatWeeklyHours(getTeacherWeeklyHours(rec));
+    push('Working hours', hoursLabel);
     push('Contact', rec.whatsapp || rec.contact);
     push('Zoom', rec.zoom);
     const students = (data?.students || []).filter(

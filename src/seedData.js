@@ -3314,7 +3314,37 @@ export const seed = {
    "zoom": "tutor015@sybhedayat.com",
    "link": "",
    "webAccount": "",
-   "availability": "",
+   "availability": "Mon 3–7 PM · Tue–Sun 6–10 PM",
+   "weeklyHours": {
+    "Monday": {
+     "from": "15:00",
+     "to": "19:00"
+    },
+    "Tuesday": {
+     "from": "18:00",
+     "to": "22:00"
+    },
+    "Wednesday": {
+     "from": "18:00",
+     "to": "22:00"
+    },
+    "Thursday": {
+     "from": "18:00",
+     "to": "22:00"
+    },
+    "Friday": {
+     "from": "18:00",
+     "to": "22:00"
+    },
+    "Saturday": {
+     "from": "18:00",
+     "to": "22:00"
+    },
+    "Sunday": {
+     "from": "18:00",
+     "to": "22:00"
+    }
+   },
    "notes": ""
   },
   {

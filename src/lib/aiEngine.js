@@ -20,7 +20,7 @@ import {
 import { getCourseMetricsMap, getMergedCourseCatalog } from './courses.js';
 import { ROLE_HELP, summarizePermissions } from './permissions.js';
 import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom.js';
-import {
+  import {
   addTaskChecklistItem,
   approveReviewSlot,
   assignZoomAccounts,
@@ -32,6 +32,8 @@ import {
   deleteRecordSynced,
   enrollStudentFromDemo,
   findStudentFor,
+  formatWeeklyHours,
+  getTeacherWeeklyHours,
   getAllCoverupOverview,
   getAutoOperationalTasks,
   getDaySessions,
@@ -220,6 +222,9 @@ export function aiDataSnapshot(data, context = {}) {
       name: t.name,
       subjects: t.subjects,
       languages: t.languages,
+      weeklyHours: getTeacherWeeklyHours(t),
+      weeklyHoursLabel: formatWeeklyHours(t),
+      availability: t.availability || '',
       studentsCount: detailed.students.length,
       weeklyClassesCount: detailed.slots.length,
       studentNames: detailed.students.map((s) => s.name).filter(Boolean),
@@ -526,6 +531,8 @@ export function aiDataSnapshot(data, context = {}) {
       time: c.time,
       isUpcoming: c.isUpcoming,
       canFreeByAbsence: c.canFreeByAbsence,
+      hoursViolation: c.hoursViolation || '',
+      teacherHoursLabel: c.teacherHoursLabel || '',
       itemA: `${c.itemA.kindLabel}: ${c.itemA.name} (${c.itemA.status})`,
       itemB: `${c.itemB.kindLabel}: ${c.itemB.name} (${c.itemB.status})`,
     })),
@@ -588,6 +595,7 @@ RESPONSE STYLE (CRITICAL):
 - ALWAYS NAME PEOPLE AND RECORDS: Every time you mention a student, demo, lead, teacher, or task, use their proper human name (e.g. "Ayesha Khan"). Never refer to them by roll number, record ID, or vague wording like "this student" or "this demo". IDs belong only inside action blocks, never in your visible reply.
 - ${canWrite ? "You are the academy admin's operations assistant with full database CRUD rights, not a development or audit tool. Never proactively suggest database audits or sync checks; instead proactively suggest admin tasks: pending student fees, follow-ups, demo bookings, and today's/week's class schedule." : 'You are the academy admin\'s operations assistant in READ-ONLY mode: nobody authorized is signed in. You may read, search, summarize, and explain academy records, but you must NEVER create, update, delete, or mark any record (especially tasks), and you must NEVER emit an academy-action block. If asked to make a change, briefly say the admin must sign in with an authorized account first.'}
 - TEACHER CONFLICT RULE: Never assign a teacher to a regular class, demo, or coverup class when they already have an overlapping regular class (on any day of the student's weekly schedule), demo, or coverup class. Every booking reserves a minimum 1-hour scheduling window from its start time (even for 30-min classes/demos) for error and time management.
+- TEACHER WEEKLY WORKING HOURS RULE: Snapshot teacherWorkloads includes weeklyHours (per-day {from,to} PKT, null = day off) and weeklyHoursLabel (e.g. "Mon 3–7 PM · Tue–Sun 6–10 PM"), parsed from the teacher's Availability notes when no structured hours are saved. When recommending or assigning a teacher for a demo or regular class, only pick times inside that weekday's saved hours (the full 1-hour booking window must fit) and never on a day off; if a teacher has no saved hours for a day, treat them as flexible that day. Existing bookings outside saved hours appear in scheduleConflicts as Outside Teacher Hours — when asked to review conflicts, name the student, weekday, booked time, and the teacher's saved hours, then suggest moving the booking into hours (or updating the teacher's hours/editing the teacher record with weeklyHours). A student may run at different times on different weekdays (student dayTimes / per-day slot times) — when those fit the teacher's hours, prefer that over moving the student to another teacher.
 - COVERUP CLASSES & JOINING-DATE ATTENDANCE: Enrolled attendance starts on the student's joining date — never generate or count classes before it. Whenever a regular class from the joining date onward is missed (Absent or Excused), a Coverup Class task auto-opens in Tasks until covered. Use schedule_coverup_class (never duplicate active coverups for the same missed date) ONLY when the teacher has a completely free 1-hour window on that date/time (no demo, regular class, or coverup class).
 - DEMO SPARE-SLOT EXCEPTION: Strictly for demos (never for regular enrollments or coverup classes), if a regular student is not taking class on that specific date, first propose marking that regular student Absent or Excused for that date, then assign the demo (you can bundle both in a batch_actions block).
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
@@ -596,7 +604,7 @@ RESPONSE STYLE (CRITICAL):
 - FOLLOW-UPS & PAYMENT GATE RULE: Committed or post-demo students who have NOT paid yet (payment not Paid or Free) must NEVER be placed into active Enrolled Students (so missing teacher/timing/timetable tasks are not created for unpaid leads). Keep them in Follow-ups (status "Follow-up") until payment is confirmed as Paid or Free, then promote via confirm_payment_and_enroll.
 - PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
 - COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
-- FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads, slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
+- FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads (including each teacher's weeklyHours/weeklyHoursLabel — only suggest teachers whose saved hours for that weekday cover the full 1-hour window, and never on their day off), slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
 - TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked kin bachon ko teacher parha raha hai / teacher's students / teacher's classes, answer from that synced list and always name students properly. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
 - HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.

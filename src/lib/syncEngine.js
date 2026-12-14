@@ -16,6 +16,283 @@ import { SYB_COURSE_CATEGORIES, slugifyCourse } from './courses.js';
 
 export const isPaymentConfirmed = (payment) => payment === 'Paid' || payment === 'Free';
 
+// ---------------------------------------------------------------------------
+// Teacher Weekly Availability (per-day working hours)
+//
+// A teacher's saved working hours live on the teacher record as
+// `weeklyHours`: an object keyed by weekday name, each value either
+// `{ from: 'HH:MM', to: 'HH:MM' }` (24h PKT) or `null` for a day off.
+// Example (Teacher Sumaira): Monday 15:00-19:00, Tue-Sun 18:00-22:00.
+//
+// Backward compatibility: teachers without saved weekly hours stay
+// unrestricted — every existing check keeps behaving exactly as before.
+// Free-text parsing covers legacy/imported notes such as
+// "Mon-Fri 6 to 10 PM" so those become real hours instead of dead text.
+// ---------------------------------------------------------------------------
+
+const WEEKDAY_SHORT = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  tues: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  thur: 'Thursday',
+  thurs: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
+
+const toHHMM = (mins) => `${pad2(Math.floor(mins / 60) % 24)}:${pad2(mins % 60)}`;
+
+function parseClockToken(raw) {
+  const m = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const mins = Number(m[2] || 0);
+  if (h > 24 || mins > 59) return null;
+  if (m[3] === 'pm' && h < 12) h += 12;
+  if (m[3] === 'am' && h === 12) h = 0;
+  return h * 60 + mins;
+}
+
+// Finds the first explicit meridiem (am/pm) in a fragment so ranges like
+// "3 to 7 PM" inherit PM on both ends.
+function fragmentMeridiem(fragment) {
+  const m = String(fragment || '')
+    .toLowerCase()
+    .match(/(am|pm)\b/);
+  return m ? m[1] : '';
+}
+
+function withMeridiem(token, meridiem) {
+  if (!meridiem || /(am|pm)\b/i.test(token)) return token;
+  return `${token} ${meridiem}`;
+}
+
+/**
+ * Parse free-text availability notes into per-day hours.
+ * Supports e.g. "Monday 3 to 7 PM", "Mon-Fri 6-10pm", "mon 3-7, others 6-10",
+ * "daily 6 to 10 PM", "Sun off". Bare numbers get the range's meridiem
+ * (or a PM default for evening-looking values) so "6 to 10" reads as PM.
+ * Returns `{ Monday: { from, to } | null, ... }` (only parsed days).
+ */
+export function parseWeeklyHoursText(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return {};
+  const lower = raw.toLowerCase();
+  const result = {};
+
+  const rangeRe = /(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:to|-|–|—)\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/g;
+  const ranges = [];
+  let m;
+  while ((m = rangeRe.exec(lower)) !== null) {
+    // Skip matches that are really weekday ranges ("mon-fri" style) — a
+    // genuine time range always starts with a digit.
+    if (!/\d/.test(m[1])) continue;
+    const meridiem = fragmentMeridiem(m[2]) || fragmentMeridiem(m[1]);
+    let from = parseClockToken(withMeridiem(m[1], meridiem));
+    let to = parseClockToken(withMeridiem(m[2], meridiem));
+    if (from == null || to == null) continue;
+    // No meridiem anywhere: assume PM for afternoon/evening values.
+    if (!meridiem) {
+      from = parseClockToken(withMeridiem(m[1].trim(), 'pm'));
+      to = parseClockToken(withMeridiem(m[2].trim(), 'pm'));
+    }
+    if (from == null || to == null || to <= from) continue;
+    ranges.push({ from: toHHMM(from), to: toHHMM(to), index: m.index });
+  }
+  if (!ranges.length) return result;
+
+  const dayRe =
+    /\b(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b(\s*(?:-|–|—|to)\s*(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?))?|\b(daily|every\s*day|all\s*days|others?|rest)\b/g;
+  const segments = [];
+  let dm;
+  while ((dm = dayRe.exec(lower)) !== null) {
+    segments.push({ index: dm.index, text: dm[0] });
+  }
+  if (!segments.length) return result;
+
+  const expandDays = (segText) => {
+    const s = segText.toLowerCase();
+    if (/\b(daily|every\s*day|all\s*days)\b/.test(s)) return [...WEEKDAYS];
+    if (/\b(others?|rest)\b/.test(s)) return WEEKDAYS.filter((d) => !(d in result));
+    // Split on common separators first so "mon-fri" expands as a range even
+    // though the hyphen could look like part of a time range.
+    const parts = s.split(/\s*(?:-|–|—|,|\/|to)\s*/).filter(Boolean);
+    const names = parts.map((p) => {
+      const m = p.match(/\b(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/);
+      if (!m) return null;
+      return WEEKDAY_SHORT[m[1].replace(/day$/, '')] || WEEKDAY_SHORT[m[1]] || WEEKDAY_SHORT[m[1].slice(0, 3)];
+    }).filter(Boolean);
+    const joined = [...s.matchAll(/\b(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/g)].map(
+      (x) => WEEKDAY_SHORT[x[1].replace(/day$/, '')] || WEEKDAY_SHORT[x[1]] || WEEKDAY_SHORT[x[1].slice(0, 3)]
+    );
+    const clean = names.length >= 2 ? names : joined.filter(Boolean);
+    const rangeMatch = clean.length >= 2 && /\s*(?:-|–|—|to)\s*/.test(s);
+    if (!rangeMatch) return clean;
+    const a = WEEKDAYS.indexOf(clean[0]);
+    const b = WEEKDAYS.indexOf(clean[clean.length - 1]);
+    if (a < 0 || b < 0 || b < a) return clean;
+    return WEEKDAYS.slice(a, b + 1);
+  };
+
+  // For each day segment, take the nearest following time range before the
+  // next day segment starts.
+  segments.forEach((seg, i) => {
+    const segStart = seg.index;
+    const segEnd = i + 1 < segments.length ? segments[i + 1].index : lower.length;
+    const segTextEnd = segStart + seg.text.length;
+    // A time range written before its day label ("3-7 PM Monday") belongs to
+    // the next segment; day ranges like "Mon-Fri 6-10pm" sit after the label.
+    const range =
+      ranges.find((r) => r.index >= segTextEnd && r.index < segEnd) ||
+      ranges.find((r) => r.index < segStart && r.index >= (i > 0 ? segments[i - 1].index + segments[i - 1].text.length : 0));
+    if (!range) return;
+    expandDays(seg.text).forEach((day) => {
+      result[day] = { from: range.from, to: range.to };
+    });
+  });
+
+  // A trailing "others 6 to 10" style fallback with no explicit weekday list.
+  for (const day of WEEKDAYS) {
+    if (!(day in result) && /\b(others?|rest)\b/.test(lower)) {
+      const last = ranges[ranges.length - 1];
+      if (last) result[day] = { from: last.from, to: last.to };
+    }
+  }
+
+  return result;
+}
+
+/** Coerce any stored weeklyHours shape into a clean per-day map. */
+export function normalizeWeeklyHours(raw) {
+  if (!raw) return null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      obj = parseWeeklyHoursText(raw);
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const out = {};
+  for (const day of WEEKDAYS) {
+    if (!(day in obj)) continue;
+    const v = obj[day];
+    if (v == null || v === false) {
+      out[day] = null;
+      continue;
+    }
+    const from = toMinutes(v.from || v.start || '');
+    const to = toMinutes(v.to || v.end || '');
+    if (from == null || to == null || to <= from) continue;
+    out[day] = { from: toHHMM(from), to: toHHMM(to) };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Saved weekly hours for a teacher, falling back to parsed free-text notes. */
+export function getTeacherWeeklyHours(teacher) {
+  if (!teacher) return null;
+  const saved = normalizeWeeklyHours(teacher.weeklyHours);
+  if (saved) return saved;
+  const parsed = parseWeeklyHoursText(teacher.availability);
+  return Object.keys(parsed).length ? parsed : null;
+}
+
+export function findTeacherRecord(data, teacherName) {
+  const tNorm = normalize(teacherName);
+  if (!tNorm) return null;
+  return (data?.teachers || []).find((t) => normalize(t.name) === tNorm) || null;
+}
+
+/** One weekday's hours: `{ from, to }`, `null` = day off, `undefined` = not set. */
+export function getTeacherDayHours(teacher, weekday) {
+  const hours = getTeacherWeeklyHours(teacher);
+  if (!hours || !weekday || !(weekday in hours)) return undefined;
+  return hours[weekday];
+}
+
+/** Human-readable per-day hours, e.g. "Mon 3–7 PM · Tue–Sun 6–10 PM". */
+export function formatWeeklyHours(teacherOrHours) {
+  const hours =
+    teacherOrHours && (teacherOrHours.weeklyHours !== undefined || teacherOrHours.availability !== undefined)
+      ? getTeacherWeeklyHours(teacherOrHours)
+      : normalizeWeeklyHours(teacherOrHours);
+  if (!hours) return '';
+  const fmt = (t) => {
+    const p = pktClock(t);
+    return p ? p.replace(':00', '') : t;
+  };
+  const parts = [];
+  let run = null;
+  const flush = () => {
+    if (!run) return;
+    const label = run.days.length === 1 ? run.days[0].slice(0, 3) : `${run.days[0].slice(0, 3)}–${run.days[run.days.length - 1].slice(0, 3)}`;
+    parts.push(run.hours ? `${label} ${fmt(run.hours.from)}–${fmt(run.hours.to)}` : `${label} off`);
+    run = null;
+  };
+  for (const day of WEEKDAYS) {
+    if (!(day in hours)) {
+      flush();
+      continue;
+    }
+    const h = hours[day];
+    const key = h ? `${h.from}-${h.to}` : 'off';
+    if (run && run.key === key) {
+      run.days.push(day);
+    } else {
+      flush();
+      run = { key, hours: h, days: [day] };
+    }
+  }
+  flush();
+  return parts.join(' · ');
+}
+
+/**
+ * Check one booking time against a teacher's saved weekly hours for a weekday.
+ * Returns `{ outside: true, dayHours }` when the teacher has hours saved for
+ * that day and the booking falls outside them; otherwise `{ outside: false }`.
+ * The full 1-hour booking window must fit inside the day's hours.
+ */
+export function checkTeacherHoursForDay(data, teacherName, weekday, startTime, endTime, duration = 30) {
+  const teacher = findTeacherRecord(data, teacherName);
+  if (!teacher || !weekday) return { outside: false, dayHours: undefined, teacher: null };
+  const dayHours = getTeacherDayHours(teacher, weekday);
+  if (dayHours === undefined) return { outside: false, dayHours, teacher };
+  const range = getTimeRange(startTime, endTime, duration, MIN_TEACHER_WINDOW_MINUTES);
+  if (range.start == null) return { outside: false, dayHours, teacher };
+  if (dayHours === null) return { outside: true, dayHours, teacher };
+  const from = toMinutes(dayHours.from);
+  const to = toMinutes(dayHours.to);
+  const fits = from != null && to != null && range.start >= from && range.end <= to;
+  return { outside: !fits, dayHours, teacher };
+}
+
+export function hoursViolationLabel(teacherName, weekday, dayHours, startTime, endTime, duration = 30) {
+  const range = getTimeRange(startTime, endTime, duration, MIN_TEACHER_WINDOW_MINUTES);
+  const at = range.start != null ? pktClock(startTime) || startTime : startTime;
+  if (dayHours === null) {
+    return `${teacherName} is off on ${weekday}s — no classes or demos can be booked that day.`;
+  }
+  if (dayHours) {
+    const from = pktClock(dayHours.from) || dayHours.from;
+    const to = pktClock(dayHours.to) || dayHours.to;
+  return `${teacherName} works ${weekday}s ${from}–${to} PKT, so a class at ${at} PKT falls outside their hours for that day.`;
+  }
+  return '';
+}
+
+function conflictFreeLabel(message) {
+  return `Unavailable · ${message}`;
+}
+
 export function studentHasActiveSlots(data, stu) {
   if (!stu) return false;
   const sNorm = normalize(stu.name);
@@ -370,6 +647,18 @@ export function hydrateAndRepairData(raw) {
   };
   for (const s of next.students) ensureZoomAccount(s.name, 'Student', s.zoom);
   for (const t of next.teachers) ensureZoomAccount(t.name, 'Teacher', t.zoom);
+
+  // Teacher weekly working hours: normalize saved hours, and backfill from
+  // free-text availability notes (e.g. "Mon-Fri 6 to 10 PM") so existing
+  // teachers become checkable without manual re-entry.
+  for (const t of next.teachers) {
+    const normalized = normalizeWeeklyHours(t.weeklyHours) || normalizeWeeklyHours(t.availability);
+    if (normalized) {
+      t.weeklyHours = normalized;
+      const derived = formatWeeklyHours(normalized);
+      if (derived) t.availability = derived;
+    }
+  }
 
   // Normalize tasks & events
   next.tasks = next.tasks.map((t, idx) => ({
@@ -957,6 +1246,8 @@ export function getTeacherSummary(teacher, data) {
     (s) => tNorm && normalize(s.teacher) === tNorm && !s.cancelled && s.type !== 'Demo'
   );
   const conductedCount = sessions.filter((s) => isSessionConducted(s)).length;
+  const teachingHours = getTeacherWeeklyHours(teacher);
+  const teachingHoursLabel = teachingHours ? formatWeeklyHours(teachingHours) : '';
   const teacherPresent = sessions.filter((s) => s.teacherMark === 'Present').length;
   const teacherAbsent = sessions.filter((s) => s.teacherMark === 'Absent').length;
   const teacherExcused = sessions.filter((s) => s.teacherMark === 'Excused').length;
@@ -981,6 +1272,8 @@ export function getTeacherSummary(teacher, data) {
     teacherExcused,
     punctualityRate,
     pendingCount,
+    teachingHours,
+    teachingHoursLabel,
   };
 }
 
@@ -1088,6 +1381,8 @@ export function checkTeacherAvailability(
     canFreeByAbsence: false,
     regularTargetsToMark: [],
     label: 'Unchecked',
+    outsideHours: [],
+    hoursViolation: null,
   };
 
   const tNorm = normalize(teacherName);
@@ -1095,6 +1390,21 @@ export function checkTeacherAvailability(
   if (!tNorm || !date || range.start == null) return emptyResult;
 
   const weekday = weekdayOfDate(date);
+  const hoursCheck = checkTeacherHoursForDay(data, teacherName, weekday, startTime, endTime, duration);
+  const outsideHours = hoursCheck.outside
+    ? [
+        {
+          kind: 'Teacher Hours',
+          weekday,
+          date,
+          time: startTime,
+          end: endTime || '',
+          label: teacherName,
+          dayHours: hoursCheck.dayHours || null,
+          teacherHoursLabel: formatWeeklyHours(hoursCheck.teacher),
+        },
+      ]
+    : [];
   const conflicts = [];
   const freedByAbsence = [];
   const sharedWith = [];
@@ -1275,8 +1585,14 @@ export function checkTeacherAvailability(
     .filter((c) => c.canFreeForDemo && c.absenceTarget)
     .map((c) => c.absenceTarget);
 
+  const hoursViolation = outsideHours.length
+    ? hoursViolationLabel(teacherName, weekday, hoursCheck.dayHours, startTime, endTime, duration)
+    : null;
+
   let label = 'Available';
-  if (!available) {
+  if (hoursViolation) {
+    label = conflictFreeLabel(hoursViolation);
+  } else if (!available) {
     const first = conflicts[0];
     label = first.isBufferOverlap
       ? `Unavailable · Within 1-hr gap (${first.kind}: ${first.label} at ${first.time})`
@@ -1288,7 +1604,7 @@ export function checkTeacherAvailability(
   }
 
   return {
-    available,
+    available: available && !hoursViolation,
     conflict: conflicts[0] || null,
     conflicts,
     freedByAbsence,
@@ -1296,6 +1612,8 @@ export function checkTeacherAvailability(
     canFreeByAbsence,
     regularTargetsToMark,
     label,
+    outsideHours,
+    hoursViolation,
   };
 }
 
@@ -1321,13 +1639,30 @@ export function checkTeacherWeeklyAvailability(
   const tNorm = normalize(teacherName);
   const range = getTimeRange(startTime, '', duration, MIN_TEACHER_WINDOW_MINUTES);
   if (!tNorm || !uniqueDays.length || range.start == null) {
-    return { available: true, conflict: null, conflicts: [], sharedWith: [], label: 'Unchecked' };
+    return { available: true, conflict: null, conflicts: [], sharedWith: [], label: 'Unchecked', outsideHours: [], hoursViolation: null };
   }
 
   const today = todayISO();
   const minDate = effectiveFrom && effectiveFrom > today ? effectiveFrom : today;
   const conflicts = [];
   const sharedWith = [];
+  const outsideHours = [];
+
+  // Teacher's saved weekly working hours — one check per requested weekday.
+  for (const wd of uniqueDays) {
+    const hc = checkTeacherHoursForDay(data, teacherName, wd, startTime, '', duration);
+    if (hc.outside) {
+      outsideHours.push({
+        kind: 'Teacher Hours',
+        weekday: wd,
+        date: '',
+        time: startTime,
+        label: teacherName,
+        dayHours: hc.dayHours || null,
+        teacherHoursLabel: formatWeeklyHours(hc.teacher),
+      });
+    }
+  }
 
   for (const wd of uniqueDays) {
     // 1. Recurring regular classes on that weekday
@@ -1479,20 +1814,29 @@ export function checkTeacherWeeklyAvailability(
   });
 
   const available = deduped.length === 0;
+  const hoursViolation = outsideHours.length
+    ? hoursViolationLabel(teacherName, outsideHours[0].weekday, outsideHours[0].dayHours, startTime, '', duration)
+    : null;
   const label = available
-    ? sharedWith.length > 0
-      ? `Available · Shared ${sharedWith[0].relationType} with ${sharedWith[0].label} (Confirmed)`
-      : 'Available across selected days (1-hr window clear)'
-    : deduped[0].isBufferOverlap
-      ? `Unavailable · Within 1-hr gap on ${deduped[0].weekday}${deduped[0].date ? ` (${deduped[0].date})` : ''} at ${deduped[0].time} (${deduped[0].label})`
-      : `Unavailable · Conflict on ${deduped[0].weekday}${deduped[0].date ? ` (${deduped[0].date})` : ''} at ${deduped[0].time} (${deduped[0].label})`;
+    ? hoursViolation
+      ? conflictFreeLabel(hoursViolation)
+      : sharedWith.length > 0
+        ? `Available · Shared ${sharedWith[0].relationType} with ${sharedWith[0].label} (Confirmed)`
+        : 'Available across selected days (1-hr window clear)'
+    : hoursViolation
+      ? conflictFreeLabel(hoursViolation)
+      : deduped[0].isBufferOverlap
+        ? `Unavailable · Within 1-hr gap on ${deduped[0].weekday}${deduped[0].date ? ` (${deduped[0].date})` : ''} at ${deduped[0].time} (${deduped[0].label})`
+        : `Unavailable · Conflict on ${deduped[0].weekday}${deduped[0].date ? ` (${deduped[0].date})` : ''} at ${deduped[0].time} (${deduped[0].label})`;
 
   return {
-    available,
+    available: available && !hoursViolation,
     conflict: deduped[0] || null,
     conflicts: deduped,
     sharedWith,
     label,
+    outsideHours,
+    hoursViolation,
   };
 }
 
@@ -1929,6 +2273,19 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
     if (sharedErr) return sharedErr;
   }
 
+  // Existing bookings keep their saved state when only unrelated fields are
+  // edited — teacher hours and overlaps are still reported via Issues.
+  const timingUnchanged = (fields) =>
+    Boolean(
+      oldRecord &&
+        fields.every((f) => String(clean[f] ?? oldRecord[f] ?? '') === String(oldRecord[f] ?? ''))
+    );
+
+  const hoursErrorFor = (avail, teacherName) => {
+    if (avail?.hoursViolation) return avail.hoursViolation;
+    return null;
+  };
+
   if (table === 'demos') {
     if (clean.status === 'Cancelled') return null;
     if (oldRecord && ['Not joining', 'No show', 'Reschedule', 'Unsuccessful', 'Done', 'Successful'].includes(clean.status)) {
@@ -1951,6 +2308,8 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
           existingId || '',
           { bookingKind: 'demo', excludeTable: 'demos', candidateRecord: clean }
         );
+        const hErr = hoursErrorFor(avail, clean.teacher);
+        if (hErr) return hErr;
         if (!avail.available) {
           const first = avail.conflict;
           const gapNote = first.isBufferOverlap ? ' (1-hour scheduling gap required between bookings)' : '';
@@ -2006,6 +2365,8 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
             candidateRecord: clean,
           }
         );
+        const hErr = hoursErrorFor(avail, clean.teacher);
+        if (hErr) return hErr;
         if (!avail.available) {
           const first = avail.conflict;
           const gapNote = first.isBufferOverlap ? ' (1-hour scheduling gap required between bookings)' : '';
@@ -2035,6 +2396,8 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
           candidateRecord: clean,
         }
       );
+      const hErr = hoursErrorFor(wk, clean.teacher);
+      if (hErr) return hErr;
       if (!wk.available) {
         const first = wk.conflict;
         const gapNote = first.isBufferOverlap ? ' (1-hour scheduling gap required)' : '';
@@ -2076,7 +2439,38 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
         ignoreSameStudentSlots: true,
         candidateRecord: clean,
       });
-      if (!wk.available) {
+
+      // Per-day override: if every class day that falls outside the teacher's
+      // hours already has its own fitting time saved (dayTimes or an existing
+      // slot), the single shared class time must not block the save — the
+      // saved per-day slots are what actually run.
+      const savedDayTimes =
+        clean.dayTimes && typeof clean.dayTimes === 'object' && !Array.isArray(clean.dayTimes)
+          ? clean.dayTimes
+          : oldRecord?.dayTimes && typeof oldRecord.dayTimes === 'object' && !Array.isArray(oldRecord.dayTimes)
+            ? oldRecord.dayTimes
+            : null;
+      const existingSlotTimeByDay = new Map();
+      for (const sl of data.slots || []) {
+        if (
+          ['Active', 'Review'].includes(sl.status) &&
+          sl.weekday &&
+          sl.time &&
+          isSameStudentEntity(existingId || clean.id || '', clean.name || oldRecord?.name || '', sl.studentId, sl.studentName)
+        ) {
+          existingSlotTimeByDay.set(sl.weekday, sl.time);
+        }
+      }
+      const allDaysFitPerDay = targetDays.every((day) => {
+        const tm = (savedDayTimes && savedDayTimes[day]) || existingSlotTimeByDay.get(day);
+        if (!tm) return false;
+        return !checkTeacherHoursForDay(data, effTeacher, day, tm, '', 30).outside;
+      });
+      const hErr = hoursErrorFor(wk, effTeacher);
+      if (hErr && !allDaysFitPerDay) return hErr;
+      if (allDaysFitPerDay) {
+        // Fall through to the per-day conflict check below.
+      } else if (!wk.available) {
         const details = wk.conflicts
           .slice(0, 3)
           .map(
@@ -2087,6 +2481,37 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
           )
           .join('; ');
         return `Teacher ${effTeacher} has a schedule conflict: ${details}.`;
+      }
+
+      // Per-day class times (student.dayTimes): each weekday can run at its
+      // own time — e.g. Monday 3 PM and Tuesday 6 PM with the same teacher.
+      const dayTimes =
+        clean.dayTimes && typeof clean.dayTimes === 'object' && !Array.isArray(clean.dayTimes)
+          ? clean.dayTimes
+          : oldRecord?.dayTimes && typeof oldRecord.dayTimes === 'object' && !Array.isArray(oldRecord.dayTimes)
+            ? oldRecord.dayTimes
+            : null;
+      if (dayTimes) {
+        for (const day of targetDays) {
+          const tm = dayTimes[day];
+          if (!tm) continue;
+          const dayWk = checkTeacherWeeklyAvailability(data, effTeacher, [day], tm, 30, {
+            excludeStudentId: existingId || clean.id || '',
+            excludeStudentName: clean.name || oldRecord?.name || '',
+            effectiveFrom: clean.joined || oldRecord?.joined || '',
+            ignoreSameStudentSlots: true,
+            candidateRecord: clean,
+          });
+          const dErr = hoursErrorFor(dayWk, effTeacher);
+          if (dErr) return dErr;
+          if (!dayWk.available) {
+            const details = dayWk.conflicts
+              .slice(0, 2)
+              .map((c) => `${c.weekday} at ${c.time} with ${c.label}${c.isBufferOverlap ? ' (within 1-hr gap)' : ''}`)
+              .join('; ');
+            return `Teacher ${effTeacher} has a schedule conflict: ${details}.`;
+          }
+        }
       }
     }
     return null;
@@ -2119,6 +2544,8 @@ function checkBookingConflict(data, table, clean, existingId, oldRecord = null) 
             effectiveFrom: clean.joined || existingStu.joined || '',
             ignoreSameStudentSlots: true,
           });
+          const hErr = hoursErrorFor(wk, clean.teacher);
+          if (hErr) return hErr;
           if (!wk.available) {
             const details = wk.conflicts
               .slice(0, 3)
@@ -2556,6 +2983,33 @@ export function upsertRecord(data, table, record) {
     clean.allDay = Boolean(clean.allDay);
   }
 
+  if (table === 'teachers') {
+    // Weekly working hours are saved as a structured per-day map; the free-text
+    // availability note stays as a human-readable backup. Normalize on save so
+    // every booking check reads clean { from, to } hours (or null = day off).
+    const normalizedHours = normalizeWeeklyHours(clean.weeklyHours) || normalizeWeeklyHours(clean.availability);
+    if (normalizedHours) {
+      clean.weeklyHours = normalizedHours;
+      const derived = formatWeeklyHours(normalizedHours);
+      if (derived) clean.availability = derived;
+    } else {
+      delete clean.weeklyHours;
+    }
+  }
+
+  if (table === 'students') {
+    const dt =
+      clean.dayTimes && typeof clean.dayTimes === 'object' && !Array.isArray(clean.dayTimes) ? clean.dayTimes : null;
+    if (dt) {
+      const cleaned = {};
+      for (const day of WEEKDAYS) {
+        if (dt[day]) cleaned[day] = dt[day];
+      }
+      if (Object.keys(cleaned).length) clean.dayTimes = cleaned;
+      else delete clean.dayTimes;
+    }
+  }
+
   let saved;
 
   if (existingId && oldRecord) {
@@ -2639,6 +3093,10 @@ export function upsertRecord(data, table, record) {
     }
 
     const targetDays = parseWeekdays(saved.days);
+    const dayTimes =
+      saved.dayTimes && typeof saved.dayTimes === 'object' && !Array.isArray(saved.dayTimes)
+        ? saved.dayTimes
+        : null;
     const stuSlots = next.slots.filter(
       (sl) =>
         (sl.studentId === saved.id || normalize(sl.studentName) === normalize(saved.name)) &&
@@ -2651,6 +3109,7 @@ export function upsertRecord(data, table, record) {
       const slotStatus = isStopped ? 'Paused' : 'Active';
 
       for (const day of targetDays) {
+        const dayTime = (dayTimes && dayTimes[day]) || saved.time || '';
         const existingSlot = next.slots.find(
           (sl) =>
             (sl.studentId === saved.id || normalize(sl.studentName) === normalize(saved.name)) &&
@@ -2661,7 +3120,7 @@ export function upsertRecord(data, table, record) {
           existingSlot.studentId = saved.id;
           existingSlot.studentName = saved.name;
           if (saved.teacher) existingSlot.teacher = saved.teacher;
-          if (saved.time) existingSlot.time = saved.time;
+          if (dayTime) existingSlot.time = dayTime;
           if (saved.relatedTo !== undefined) existingSlot.relatedTo = saved.relatedTo || '';
           if (saved.relationType !== undefined) existingSlot.relationType = saved.relationType || '';
           if (saved.studyTogether !== undefined) existingSlot.studyTogether = Boolean(saved.studyTogether);
@@ -2677,7 +3136,7 @@ export function upsertRecord(data, table, record) {
             studentName: saved.name,
             teacher: targetTeacher,
             weekday: day,
-            time: targetTime,
+            time: dayTime || targetTime,
             duration: 30,
             status: slotStatus,
             from: saved.joined || today,
@@ -2709,7 +3168,9 @@ export function upsertRecord(data, table, record) {
           sl.status !== 'Closed'
         ) {
           if (saved.teacher) sl.teacher = saved.teacher;
-          if (saved.time) sl.time = saved.time;
+          const slDayTime = dayTimes && sl.weekday ? dayTimes[sl.weekday] : '';
+          if (slDayTime) sl.time = slDayTime;
+          else if (saved.time) sl.time = saved.time;
         }
       }
     }
@@ -3732,11 +4193,114 @@ export function getScheduleConflicts(data) {
     record: s,
   });
 
+  const makeHoursItem = (record, table, kindLabel, name, date, weekday, time, end, status) => ({
+    id: record?.id || '',
+    table,
+    kindLabel,
+    name,
+    teacher: record?.teacher || '',
+    date: date || '',
+    weekday: weekday || '',
+    time: time || '',
+    end: end || '',
+    status: status || 'Scheduled',
+    record,
+  });
+
   const pushConflict = (entry) => {
     if (seenKeys.has(entry.id)) return;
     seenKeys.add(entry.id);
     conflicts.push(entry);
   };
+
+  // 0. Weekly classes / demos / dated sessions booked outside the teacher's
+  // saved working hours for that weekday. These are existing bookings, so
+  // they surface here for review instead of being blocked on edit.
+  for (const sl of slots) {
+    const hc = checkTeacherHoursForDay(raw, sl.teacher, sl.weekday, sl.time, sl.end, sl.duration || 30);
+    if (!hc.outside) continue;
+    const itemA = makeHoursItem(sl, 'slots', 'Weekly Class', sl.studentName || sl.id, '', sl.weekday, sl.time, sl.end, sl.status);
+    const itemB = makeHoursItem(hc.teacher, 'teachers', 'Teacher Hours', sl.teacher, '', sl.weekday, sl.time, sl.end, 'Outside Hours');
+    pushConflict({
+      id: `hours-slot-${sl.id}`,
+      type: 'outside-hours',
+      typeLabel: 'Outside Teacher Hours',
+      teacher: sl.teacher,
+      date: '',
+      weekday: sl.weekday,
+      time: sl.time,
+      isUpcoming: true,
+      isBufferConflict: false,
+      canFreeByAbsence: false,
+      absenceTarget: null,
+      hoursViolation: hoursViolationLabel(sl.teacher, sl.weekday, hc.dayHours, sl.time, sl.end, sl.duration || 30),
+      teacherHoursLabel: formatWeeklyHours(hc.teacher),
+      itemA,
+      itemB,
+    });
+  }
+
+  for (const d of demos) {
+    const wd = weekdayOfDate(d.date);
+    if (!wd) continue;
+    const hc = checkTeacherHoursForDay(raw, d.teacher, wd, d.time, d.end, 30);
+    if (!hc.outside) continue;
+    const itemA = makeHoursItem(d, 'demos', 'Demo Class', d.name || d.id, d.date, wd, d.time, d.end, d.status);
+    const itemB = makeHoursItem(hc.teacher, 'teachers', 'Teacher Hours', d.teacher, d.date, wd, d.time, d.end, 'Outside Hours');
+    pushConflict({
+      id: `hours-demo-${d.id}`,
+      type: 'outside-hours',
+      typeLabel: 'Outside Teacher Hours',
+      teacher: d.teacher,
+      date: d.date,
+      weekday: wd,
+      time: d.time,
+      isUpcoming: d.date >= today,
+      isBufferConflict: false,
+      canFreeByAbsence: false,
+      absenceTarget: null,
+      hoursViolation: hoursViolationLabel(d.teacher, wd, hc.dayHours, d.time, d.end, 30),
+      teacherHoursLabel: formatWeeklyHours(hc.teacher),
+      itemA,
+      itemB,
+    });
+  }
+
+  for (const s of sessions) {
+    const wd = weekdayOfDate(s.date);
+    if (!wd) continue;
+    const hc = checkTeacherHoursForDay(raw, s.teacher, wd, s.time, s.end, s.duration || 30);
+    if (!hc.outside) continue;
+    const itemA = makeHoursItem(
+      s,
+      'sessions',
+      s.type === 'Demo' ? 'Demo Session' : s.type === 'Coverup' ? 'Coverup Class' : 'Regular Class',
+      sessionStudentName(s),
+      s.date,
+      wd,
+      s.time,
+      s.end,
+      s.studentMark || s.status || 'Pending'
+    );
+    const itemB = makeHoursItem(hc.teacher, 'teachers', 'Teacher Hours', s.teacher, s.date, wd, s.time, s.end, 'Outside Hours');
+    pushConflict({
+      id: `hours-sess-${s.id}`,
+      type: 'outside-hours',
+      typeLabel: 'Outside Teacher Hours',
+      teacher: s.teacher,
+      date: s.date,
+      weekday: wd,
+      time: s.time,
+      isUpcoming: s.date >= today,
+      isBufferConflict: false,
+      canFreeByAbsence: false,
+      absenceTarget: null,
+      hoursViolation: hoursViolationLabel(s.teacher, wd, hc.dayHours, s.time, s.end, s.duration || 30),
+      teacherHoursLabel: formatWeeklyHours(hc.teacher),
+      itemA,
+      itemB,
+    });
+  }
 
   // 1. Recurring weekly classes vs recurring weekly classes
   for (let i = 0; i < slots.length; i++) {
@@ -5129,6 +5693,7 @@ export function findAvailableTeachers(
     course = '',
     excludeStudentId = '',
     excludeStudentName = '',
+    dayTimes = null,
   } = {}
 ) {
   const activeTeachers = (data?.teachers || []).filter((t) => !t.status || t.status === 'Active');
@@ -5139,10 +5704,31 @@ export function findAvailableTeachers(
     .filter((w) => w.length >= 4 && !['course', 'quran', 'islamic', 'studies'].includes(w));
   const courseNorm = normalize(course);
 
+  // Per-day class times: { Monday: '15:00', Tuesday: '18:00', ... } lets a
+  // student run at different times on different days (e.g. Monday 3 PM,
+  // Tuesday 6 PM) instead of one shared time for every weekday.
+  const dayTimeEntries = dayTimes && typeof dayTimes === 'object' && !Array.isArray(dayTimes) ? Object.entries(dayTimes).filter(([, v]) => v) : [];
+
   return activeTeachers
     .map((t) => {
       let avail = { available: true, label: 'Available' };
-      if (date && time) {
+      if (dayTimeEntries.length) {
+        const perDay = dayTimeEntries.map(([wd, tm]) =>
+          checkTeacherWeeklyAvailability(data, t.name, [wd], tm, duration, {
+            excludeStudentId,
+            excludeStudentName,
+          })
+        );
+        const firstBad = perDay.find((p) => !p.available);
+        avail = firstBad
+          ? { ...firstBad, available: false }
+          : {
+              available: true,
+              label: `Available (${dayTimeEntries.map(([wd, tm]) => `${wd.slice(0, 3)} ${pktClock(tm) || tm}`).join(' · ')})`,
+              outsideHours: [],
+              hoursViolation: null,
+            };
+      } else if (date && time) {
         avail = checkTeacherAvailability(data, t.name, date, time, end, '', {
           bookingKind,
           duration,
@@ -5180,8 +5766,12 @@ export function findAvailableTeachers(
         subjects: t.subjects || '',
         languages: t.languages || '',
         preferences: t.preferences || '',
+        weeklyHours: getTeacherWeeklyHours(t),
+        weeklyHoursLabel: formatWeeklyHours(t),
+        availability: t.availability || '',
         available: Boolean(avail?.available),
         label: avail?.label || (avail?.available ? 'Available' : 'Busy'),
+        outsideHours: Boolean(avail?.outsideHours?.length),
         subjectMatch,
         studentCount,
         weeklySlotCount,
@@ -5290,6 +5880,9 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
     .map((stu) => ({ stu, check: getStudentMissingEnrollmentFields(stu, data) }))
     .filter(({ check }) => !check.isComplete);
 
+  const outsideHoursConflicts = conflicts.filter((c) => c.type === 'outside-hours');
+  const teachersMissingHours = activeTeachers.filter((t) => !getTeacherWeeklyHours(t));
+
   const studentsNeedingScheduleOrPay = incompleteStudents.filter(
     ({ stu, check }) =>
       check.missingFields.some((f) => f !== 'Personal email') || check.paymentPending || check.partialPayment
@@ -5322,6 +5915,32 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
           detail: `${c0.teacher}: ${c0.itemA.name} & ${c0.itemB.name} (${c0.date ? prettyDate(c0.date) : c0.weekday} at ${timeLabel(c0.time)}).`,
           fixLabel: 'Resolve Conflicts',
           action: { type: 'go', page: 'Issues' },
+        });
+      }
+      if (outsideHoursConflicts.length > 0) {
+        const h0 = outsideHoursConflicts[0];
+        push({
+          id: 'dash-outside-hours',
+          severity: 'warning',
+          badge: 'Outside Hours',
+          title: `${outsideHoursConflicts.length} class${outsideHoursConflicts.length === 1 ? '' : 'es'} outside teacher working hours`,
+          detail: `${h0.hoursViolation || `${h0.teacher} · ${h0.weekday}s at ${timeLabel(h0.time)}`}`,
+          fixLabel: 'Review in Issues',
+          action: { type: 'go', page: 'Issues', options: { type: 'outside-hours' } },
+        });
+      }
+      if (teachersMissingHours.length > 0) {
+        push({
+          id: 'dash-teacher-hours',
+          severity: 'warning',
+          badge: 'Teacher Hours',
+          title: `${teachersMissingHours.length} teacher${teachersMissingHours.length === 1 ? '' : 's'} without saved weekly hours`,
+          detail: `${teachersMissingHours
+            .slice(0, 4)
+            .map((t) => t.name)
+            .join(', ')} — add per-day hours so demo and class bookings check against them.`,
+          fixLabel: 'Add Hours',
+          action: { type: 'edit_record', table: 'teachers', record: teachersMissingHours[0] },
         });
       }
       if (pastScheduledDemos.length > 0) {
@@ -5582,6 +6201,28 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
           detail: `${c.itemA.name} vs ${c.itemB.name} at ${timeLabel(c.time)}.`,
           fixLabel: 'Resolve Conflict',
           action: { type: 'go', page: 'Issues' },
+        });
+      }
+      for (const h of outsideHoursConflicts.slice(0, 4)) {
+        push({
+          id: `tea-hours-${h.id}`,
+          severity: 'warning',
+          badge: 'Outside Hours',
+          title: `${h.teacher} — class outside working hours`,
+          detail: h.hoursViolation || `${h.itemA.name} · Every ${h.weekday} at ${timeLabel(h.time)}.`,
+          fixLabel: 'Review Booking',
+          action: { type: 'edit_record', table: h.itemA.table, record: h.itemA.record },
+        });
+      }
+      for (const t of teachersMissingHours.slice(0, 4)) {
+        push({
+          id: `tea-hours-missing-${t.id}`,
+          severity: 'warning',
+          badge: 'Teacher Hours',
+          title: `${t.name} — weekly working hours not saved`,
+          detail: 'Add per-day hours (e.g. Monday 3–7 PM, other days 6–10 PM) so bookings check against them.',
+          fixLabel: 'Add Hours',
+          action: { type: 'edit_record', table: 'teachers', record: t },
         });
       }
       for (const t of activeTeachers) {
@@ -5954,6 +6595,28 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
                 initialDate: c.date,
               }
             : { type: 'edit_record', table: target.table, record: target.record },
+        });
+      }
+      for (const h of outsideHoursConflicts.slice(0, 4)) {
+        push({
+          id: `iss-hours-${h.id}`,
+          severity: 'warning',
+          badge: 'Outside Hours',
+          title: `${h.teacher} — ${h.itemA.name} outside working hours`,
+          detail: h.hoursViolation || `${h.date ? prettyDate(h.date) : `Every ${h.weekday}`} at ${timeLabel(h.time)}.`,
+          fixLabel: 'Edit Booking',
+          action: { type: 'edit_record', table: h.itemA.table, record: h.itemA.record },
+        });
+      }
+      for (const t of teachersMissingHours.slice(0, 3)) {
+        push({
+          id: `iss-hours-missing-${t.id}`,
+          severity: 'warning',
+          badge: 'Teacher Hours',
+          title: `${t.name} — weekly hours not saved`,
+          detail: 'Bookings cannot be checked against this teacher’s working hours yet.',
+          fixLabel: 'Add Hours',
+          action: { type: 'edit_record', table: 'teachers', record: t },
         });
       }
       break;
