@@ -7,13 +7,17 @@ import {
   Edit3,
   ExternalLink,
   FileUp,
+  FlaskConical,
   GraduationCap,
+  GraduationCap as StudentIcon,
   MoreHorizontal,
   PhoneCall,
   Plus,
   Search,
+  ShieldHalf,
   Sparkles,
   Trash2,
+  UserRound,
   Video,
   Wallet,
 } from 'lucide-react';
@@ -305,10 +309,19 @@ export function RecordsPage({
       return ['All', ...teachers];
     }
     if (table === 'zoom') {
-      return ['All', 'Admin', 'Teacher', 'Student', 'Test'];
+      return ['All', 'Student', 'Teacher', 'Admin', 'Test'];
     }
     return [];
   }, [table, rows]);
+
+  const zoomTypeCounts = useMemo(() => {
+    const counts = { Student: 0, Teacher: 0, Admin: 0, Test: 0 };
+    (Array.isArray(rows) ? rows : []).forEach((r) => {
+      const t = String(r.type || '').trim();
+      if (counts.hasOwnProperty(t)) counts[t] += 1;
+    });
+    return counts;
+  }, [rows]);
 
   const courseOptions = useMemo(() => {
     if (!['students', 'demos', 'leads', 'intake'].includes(table)) return [];
@@ -377,6 +390,16 @@ export function RecordsPage({
 
   const allOnPageSelected =
     pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id));
+
+  const quickTypeFilter =
+    table === 'zoom'
+      ? [
+          { value: 'Student', label: 'Students', icon: StudentIcon, count: zoomTypeCounts.Student },
+          { value: 'Teacher', label: 'Teachers', icon: UserRound, count: zoomTypeCounts.Teacher },
+          { value: 'Admin', label: 'Admin', icon: ShieldHalf, count: zoomTypeCounts.Admin },
+          { value: 'Test', label: 'Test', icon: FlaskConical, count: zoomTypeCounts.Test },
+        ]
+      : [];
 
   const toggleAllOnPage = () => {
     if (allOnPageSelected) {
@@ -621,6 +644,42 @@ export function RecordsPage({
         </div>
       )}
 
+      {table === 'zoom' && (
+        <div className="flex flex-wrap items-center gap-1.5" aria-label="Quick filter Zoom accounts by type">
+          <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Show</span>
+          <button
+            type="button"
+            onClick={() => setSecondaryFilter('All')}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+              secondaryFilter === 'All'
+                ? 'bg-mint text-brand'
+                : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+            }`}
+          >
+            All ({rows.length})
+          </button>
+          {quickTypeFilter.map(({ value, label, icon: IconCmp, count }) => {
+            const active = secondaryFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSecondaryFilter(active ? 'All' : value)}
+                aria-pressed={active}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-brand text-white shadow-xs'
+                    : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                }`}
+              >
+                <IconCmp size={13} />
+                {label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div
         className={`grid items-start gap-4 ${
           selectedRow ? 'grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px]' : 'grid-cols-1'
@@ -652,7 +711,7 @@ export function RecordsPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {secondaryOptions.length > 0 && (
+              {table !== 'zoom' && secondaryOptions.length > 0 && (
                 <select
                   value={secondaryFilter}
                   onChange={(e) => setSecondaryFilter(e.target.value)}
