@@ -22,6 +22,7 @@ import {
   CreditCard,
   Eye,
   EyeOff,
+  Gamepad2,
   GraduationCap,
   LayoutDashboard,
   Link,
@@ -126,6 +127,8 @@ import { FollowUpsPage } from './components/FollowUpsPage.jsx';
 import { PageIssueBanner } from './components/PageIssueBanner.jsx';
 import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
 import { LeadMessagesPage } from './components/LeadMessagesPage.jsx';
+import { StudentLinksPage } from './components/StudentLinksPage.jsx';
+import { deleteStudentLink, upsertStudentLink } from './lib/studentLinks.js';
 import { CoursesPage } from './components/CoursesPage.jsx';
 import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
 import { RecordsPage } from './components/RecordsPage.jsx';
@@ -1570,6 +1573,7 @@ function App() {
         'Teacher Payouts',
         'Payment Details',
         'Lead Messages',
+        'Student Links',
         'Courses',
         'WhatsApp Inbox',
         'WhatsApp Bot',
@@ -1601,6 +1605,7 @@ function App() {
           ['Enrollment Intake', ClipboardList],
           ['Leads', Users],
           ['Lead Messages', MessageSquareText],
+          ['Student Links', Gamepad2],
           ['Demos', Video],
           ['Follow-ups', PhoneCall],
           ['Students', GraduationCap],
@@ -1853,6 +1858,7 @@ function App() {
       'Courses',
       'Payment Details',
       'Lead Messages',
+      'Student Links',
       'Teachers',
       'Teacher Payouts',
       'Zoom Accounts',
@@ -1987,6 +1993,32 @@ function App() {
     const res = restoreDefaultCourses(data);
     setData(res.data);
     notify('Default academy courses restored', prevSnapshot);
+  }
+
+  function handleUpsertStudentLink(input) {
+    if (!guardPerm('attendance', 'manage student links')) return { ok: false };
+    const prevSnapshot = data;
+    const res = upsertStudentLink(data, input);
+    if (!res.ok) return res;
+    setData(res.data);
+    notify(
+      input._existingId ? `Updated link "${res.link.title}"` : `Added link "${res.link.title}"`,
+      prevSnapshot
+    );
+    return res;
+  }
+
+  function handleDeleteStudentLink(id) {
+    if (!guardPerm('attendance', 'manage student links')) return { ok: false };
+    const prevSnapshot = data;
+    const res = deleteStudentLink(data, id);
+    if (!res.ok) {
+      setToast(res.error);
+      return res;
+    }
+    setData(res.data);
+    notify(`Removed link "${res.removedTitle}"`, prevSnapshot);
+    return res;
   }
 
   const recordDisplayName = (row) =>
@@ -3423,6 +3455,29 @@ function App() {
         text: `Could not copy automatically. Open Lead Messages to copy the message for ${p.name || 'this lead'} manually.`,
       };
     }
+    if (fx?.type === 'copy_student_link') {
+      const p = fx.payload || {};
+      const text = String(p.text || p.url || '').trim();
+      if (!text) {
+        return {
+          ok: false,
+          error: 'empty link',
+          text: 'Could not copy that student link — no link was selected. Open Student Links and copy it from there.',
+        };
+      }
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        return {
+          ok: true,
+          text: `Student link "${p.title || 'link'}" copied — ready to send${p.studentName ? ` to ${p.studentName}` : ''}.`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'clipboard unavailable',
+        text: `Could not copy automatically. Open Student Links to copy "${p.title || 'this link'}" manually: ${p.url || text}`,
+      };
+    }
     if (fx?.type === 'send_whatsapp') {
       const p = fx.payload || {};
       try {
@@ -4736,6 +4791,16 @@ function App() {
 
           {page === 'Lead Messages' && hasMemberPermission(member, 'admissions', hasCloudAuth) && (
             <LeadMessagesPage data={data} onNotify={setToast} askPrompt={askPrompt} go={go} />
+          )}
+
+          {page === 'Student Links' && (
+            <StudentLinksPage
+              data={data}
+              onNotify={setToast}
+              askPrompt={askPrompt}
+              onUpsertLink={handleUpsertStudentLink}
+              onDeleteLink={handleDeleteStudentLink}
+            />
           )}
 
           {page === 'WhatsApp Inbox' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}

@@ -181,6 +181,11 @@ export const AI_ACTION_PERMISSION_MAP = {
   send_whatsapp_message: 'messaging',
   share_demo_view: '__signedIn',
   prepare_lead_message: 'admissions',
+  add_student_link: 'attendance',
+  delete_student_link: 'attendance',
+  // Copying a saved student link is read-only, so any signed-in team member
+  // (including Viewer) may run it — the same rule as share_demo_view.
+  share_student_link: '__signedIn',
 };
 
 export function aiActionPermissionKey(action) {

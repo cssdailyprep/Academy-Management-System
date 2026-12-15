@@ -207,6 +207,7 @@ const COLLECTION_LABELS = {
   courses: 'courses',
   agentChats: 'assistant chats',
   zoomMeetings: 'Zoom meetings',
+  studentLinks: 'student links',
 };
 
 /**

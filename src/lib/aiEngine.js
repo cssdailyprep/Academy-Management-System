@@ -26,6 +26,13 @@ import {
   resolveLeadMessageIncludes,
 } from './leadMessages.js';
 import {
+  buildStudentLinkShareText,
+  deleteStudentLink,
+  findStudentLink,
+  getEffectiveStudentLinks,
+  upsertStudentLink,
+} from './studentLinks.js';
+import {
   ROLE_HELP,
   aiActionPermissionKey,
   blockedAiActions,
@@ -454,6 +461,14 @@ export function aiDataSnapshot(data, context = {}) {
         payment: leadSectionText('payment'),
       },
     },
+    studentLinks: cap(getEffectiveStudentLinks(data), 60).map(({ id, title, url, category, notes, isDefault }) => ({
+      id,
+      title,
+      url,
+      category,
+      notes,
+      isDefault: Boolean(isDefault),
+    })),
     zoom: cap(data.zoom, 120).map(({ id, person, type, status }) => ({ id, person, type, status })),
     zoomIntegration: {
       configured: Boolean(context.zoomConfigured),
@@ -658,6 +673,7 @@ RESPONSE STYLE (CRITICAL):
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
 - DEMO DATE FILTERS & VIEW-ONLY LINKS: The Demos page has instant Today (demo date = today PKT), Tomorrow (demo date = tomorrow PKT), and Upcoming (demo date after today) filters - answer from snapshot demoViews/demoDateFilterCounts and always name the students. When the admin asks for a copyable/demo view link for today, tomorrow, or upcoming demos, use the share_demo_view action below: it copies a link that opens the Demos page with the same status/date/search filters and works signed-out in view-only mode (no login needed, nothing editable). Never invent a demo link in prose; if the action cannot run the browser will say so clearly.
 - LEAD MESSAGES (NEW LEADS ON WHATSAPP): The Lead Messages page (sidebar, under Admissions & Students, admissions access only) holds ready WhatsApp copy-paste parts for new leads — greeting, course info, free-demo booking details, and payment info (monthly fee plans). Snapshot leadMessages lists new leads awaiting a first message (newLeadsAwaitingMessage) and the exact template texts (templates) — always name the lead properly when mentioning them. When the admin asks you to message a new lead, prepare the intro message, or copy/send the course or fee info for a lead, use prepare_lead_message with that lead's leadId or exact name and the parts to include (all four parts by default; set a part to false to leave it out, e.g. fees only or no fees). Never invent different course or fee wording — the action builds the message from the snapshot templates. If the named lead cannot be found, say so clearly instead of claiming the message is ready.
+- STUDENT GAME LINKS: The Student Links page (sidebar) holds the game and practice links (for example Wordwall games) staff send to students — snapshot studentLinks lists every saved link with its title, URL, and group (Games, Practice, Quiz, Reading, Quran, Other), including the starter links shown until staff save their own list. When the admin asks for a game/practice link to send to a student, answer from studentLinks only (never invent or rewrite a URL), always name the student properly, and use share_student_link to copy the ready message. Adding a new link with add_student_link and removing one with delete_student_link need Attendance & Timetable access; if the asked-for link cannot be found, say so clearly instead of claiming it is ready.
 - FOLLOW-UPS & PAYMENT GATE RULE: Committed or post-demo students who have NOT paid yet (payment not Paid or Free) must NEVER be placed into active Enrolled Students (so missing teacher/timing/timetable tasks are not created for unpaid leads). Keep them in Follow-ups (status "Follow-up") until payment is confirmed as Paid or Free, then promote via confirm_payment_and_enroll.
 - PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
 - COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
@@ -731,6 +747,10 @@ Supported action schemas:
   {"action":"share_demo_view","when":"today|tomorrow|upcoming|","status":"Pending|Past|Enrolled|Cancelled|All","teacher":"Exact teacher name","course":"Exact course name","query":"search text"}
 - Prepare and copy the ready WhatsApp intro message for a new lead with the chosen parts (greeting / courses / demo booking details / payment fee info — omitted parts default to included, set false to leave one out; the message is copied ready to paste, nothing is sent or saved):
   {"action":"prepare_lead_message","leadId":"L-...","name":"Exact lead name","includeGreeting":true,"includeCourses":true,"includeDemoDetails":true,"includePayment":true}
+- Add, share (copy), or remove a student game/practice link. Use only exact titles/URLs from the admin's message or snapshot studentLinks — never invent a link:
+  {"action":"add_student_link","title":"Practice Game 4","url":"https://wordwall.net/resource/...","category":"Games","notes":""}
+  {"action":"share_student_link","linkId":"...","title":"Exact saved title","studentName":"Exact student name"}
+  {"action":"delete_student_link","linkId":"...","title":"Exact saved title"}
 
 PHONE NUMBER UPDATES: A person's number lives only in "contact" (contact number) and "whatsapp" (WhatsApp number). Never invent keys like "number", "phone", or "mobile" in a patch - put one given number in both contact and whatsapp unless the admin says they differ.
 

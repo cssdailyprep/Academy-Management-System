@@ -341,6 +341,10 @@ const cloneData = (d) => ({
         participants: Array.isArray(m?.participants) ? m.participants.map((p) => ({ ...p })) : [],
       }))
     : [],
+  // Student game/practice links. Absent (undefined) means "show the starter
+  // links"; an array — even empty — is the staff-saved list. JSON drops an
+  // undefined value, which keeps that distinction across saves and reloads.
+  studentLinks: Array.isArray(d?.studentLinks) ? d.studentLinks.map((x) => ({ ...x })) : undefined,
 });
 
 const toMinutes = (t) => {
