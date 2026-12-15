@@ -11,6 +11,7 @@ import {
   MessageCircle,
   PhoneCall,
   Plus,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -31,6 +32,7 @@ import {
   getTeacherSummary,
   isPaymentConfirmed,
 } from '../lib/syncEngine.js';
+import { printFeeReceipt, printPayoutSlip } from '../lib/printDocs.js';
 import { Badge, Button, CopyChip, ModalShell, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
 import { usePermissions, canRemoveMember } from '../lib/permissions.js';
@@ -494,6 +496,93 @@ export function RecordDetail({
                 <li key={field}>Record {field.toLowerCase()}</li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {/* Student progress at a glance (derived live; nothing stored) */}
+        {table === 'students' && studentSummary && (
+          <div className="mt-5 rounded-xl border border-brand/20 bg-mint/50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <b className="text-xs font-bold text-ink">Progress Snapshot</b>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {studentSummary.attendanceRate !== null && (
+                  <Badge status={studentSummary.attendanceRate >= 80 ? 'Present' : 'Pending'}>
+                    Attendance {studentSummary.attendanceRate}%
+                  </Badge>
+                )}
+                <Badge status={isPaymentConfirmed(row.payment) ? 'Present' : 'Pending'}>
+                  Fee: {row.payment || 'Pending'}
+                </Badge>
+              </div>
+            </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+              <div className="rounded-lg border border-line bg-white py-2">
+                <b className="block font-display text-sm text-ink">{studentSummary.markedTotal}</b>
+                <span className="text-[10px] text-muted">Marked classes</span>
+              </div>
+              <div className="rounded-lg border border-line bg-white py-2">
+                <b className="block font-display text-sm text-brand">{studentSummary.coverupCompletedCount || 0}</b>
+                <span className="text-[10px] text-muted">Coverups done</span>
+              </div>
+              <div className="rounded-lg border border-line bg-white py-2">
+                <b className="block font-display text-sm text-gold">{studentSummary.needsCoverupCount || 0}</b>
+                <span className="text-[10px] text-muted">Needs coverup</span>
+              </div>
+              <div className="rounded-lg border border-line bg-white py-2">
+                <b className="block font-display text-sm text-ink">{studentSummary.activeSlots?.length ?? studentSummary.slots?.length ?? 0}</b>
+                <span className="text-[10px] text-muted">Weekly classes</span>
+              </div>
+            </div>
+            {studentSummary.attendanceRate !== null && (
+              <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white">
+                <div
+                  className="h-full rounded-full bg-brand transition-all duration-500"
+                  style={{ width: `${Math.min(100, studentSummary.attendanceRate)}%` }}
+                />
+              </div>
+            )}
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              {[
+                row.course ? `Course: ${row.course}` : '',
+                row.teacher ? `Teacher: ${row.teacher}` : '',
+                row.plan ? `Plan: ${row.plan}` : '',
+                row.fee ? `Fee: PKR ${fmtFee ? fmtFee(row.fee) : row.fee}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Course, teacher aur fee details neeche fields mein hain.'}
+            </p>
+            {canFinance && (
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                <Button size="sm" variant="secondary" onClick={() => printFeeReceipt(row, { dateLabel: prettyDate(todayISO()) })}>
+                  <Printer size={13} /> Print Fee Receipt
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        {table === 'teachers' && canFinance && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                printPayoutSlip(
+                  {
+                    name: row.name,
+                    status: row.status,
+                    payableClasses: teacherSummary?.conductedCount ?? '',
+                    demosConducted: teacherSummary?.demosConducted ?? '',
+                    teacherPresent: teacherSummary?.teacherPresent ?? '',
+                    teacherAbsent: teacherSummary?.teacherAbsent ?? '',
+                    teacherExcused: teacherSummary?.teacherExcused ?? '',
+                    punctualityRate: teacherSummary?.punctualityRate ?? '',
+                  },
+                  { periodLabel: 'Teacher detail se print' }
+                )
+              }
+            >
+              <Printer size={13} /> Print Payout Slip
+            </Button>
           </div>
         )}
 

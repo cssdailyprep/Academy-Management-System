@@ -42,6 +42,7 @@ import {
   validateSharedIntent,
 } from '../lib/syncEngine.js';
 import { getAllCourseTitles } from '../lib/courses.js';
+import { findDuplicatePhoneOwner } from '../lib/dailyWhatsApp.js';
 import { Button, ModalShell, TimeTag } from './ui.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
@@ -754,8 +755,12 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
               )}
 
               {(() => {
+                const phoneKey = ['phone', 'whatsapp', 'parentPhone', 'contact'].includes(key);
+                const dup = phoneKey && values[key] ? findDuplicatePhoneOwner(data, values[key], values._existing || values.id || '') : null;
                 const hint =
-                  ['phone', 'whatsapp', 'parentPhone', 'contact'].includes(key)
+                  dup
+                    ? `Ye number pehle se ${dup.name} (${dup.status || 'record'}) par hai — duplicate check karein`
+                    : phoneKey
                     ? 'WhatsApp number likhein — e.g. +92 300 1234567'
                     : key === 'email' || key === 'personalEmail'
                       ? table === 'students'
@@ -769,7 +774,7 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
                             ? 'Class/demo ki date (PKT)'
                             : '';
                 return hint ? (
-                  <span className="mt-1 block text-[11px] font-normal text-muted">{hint}</span>
+                  <span className={`mt-1 block text-[11px] font-normal ${dup ? 'font-semibold text-danger' : 'text-muted'}`}>{hint}</span>
                 ) : null;
               })()}
 

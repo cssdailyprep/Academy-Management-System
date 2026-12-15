@@ -5372,6 +5372,138 @@ export function getAllCoverupOverview(data) {
   };
 }
 
+// Reschedule board (single source of truth for the Reschedule page and the SYB
+// Agent): every regular class that was NOT conducted (isCoverupEligible) with
+// its linked coverup classes, plus coverup classes whose missed class cannot
+// be found any more. Nothing is ever dropped from the track record: scheduled,
+// completed, missed and cancelled coverups all stay linked to their missed
+// class so the history tab shows the full story.
+export function getRescheduleBoard(data) {
+  const refDate = todayISO();
+  const sessions = (data?.sessions || []).filter((s) => !s.template);
+  const coverups = sessions.filter((s) => s.type === 'Coverup');
+  const missedSessions = sessions
+    .filter((s) => s.type !== 'Coverup' && isCoverupEligible(s, refDate))
+    .sort(
+      (a, b) =>
+        (b.date || '').localeCompare(a.date || '') || (a.time || '').localeCompare(b.time || '')
+    );
+
+  const studentFor = (sess) =>
+    findStudentFor(data?.students || [], sess?.student || sessionStudentName(sess)) || {
+      id: sess?.student || '',
+      name: sessionStudentName(sess),
+      status: 'Enrolled',
+      teacher: sess?.teacher || '',
+    };
+
+  const linksMissed = (coverup, missed) =>
+    Boolean(
+      missed &&
+        isSameStudentEntity(
+          missed.student,
+          sessionStudentName(missed),
+          coverup.student,
+          sessionStudentName(coverup)
+        ) &&
+        ((coverup.makeupForSessionId && coverup.makeupForSessionId === missed.id) ||
+          (coverup.makeupForDate && coverup.makeupForDate === missed.date))
+    );
+
+  const linkedCoverupsFor = (missed) =>
+    coverups
+      .filter((c) => linksMissed(c, missed))
+      .sort(
+        (a, b) =>
+          (b.date || '').localeCompare(a.date || '') || (b.time || '').localeCompare(a.time || '')
+      );
+
+  const records = missedSessions.map((missed) => {
+    const linked = linkedCoverupsFor(missed);
+    const active = linked.find((c) => !c.cancelled && !isAbsenceMark(c.studentMark)) || null;
+    const conducted = linked.find((c) => isSessionConducted(c)) || null;
+    const latest = active || linked[0] || null;
+    return {
+      id: `RS-${missed.id}`,
+      student: studentFor(missed),
+      missedSession: missed,
+      reason: coverupReasonFor(missed),
+      status: conducted ? 'Completed' : active ? 'Scheduled' : 'Needs Coverup',
+      coverup: active,
+      latestCoverup: latest,
+      linkedCoverups: linked,
+    };
+  });
+
+  const linkedIds = new Set();
+  for (const r of records) for (const c of r.linkedCoverups) linkedIds.add(c.id);
+
+  // Coverups whose missed class was removed still appear (never hidden).
+  for (const c of coverups.filter((x) => !linkedIds.has(x.id))) {
+    const active = !c.cancelled && !isAbsenceMark(c.studentMark);
+    records.push({
+      id: `RS-C-${c.id}`,
+      student: studentFor(c),
+      missedSession: null,
+      reason: 'Missed class not found',
+      status: isSessionConducted(c) ? 'Completed' : active ? 'Scheduled' : 'Needs Coverup',
+      coverup: active ? c : null,
+      latestCoverup: c,
+      linkedCoverups: [c],
+    });
+  }
+
+  const history = coverups
+    .map((c) => {
+      const missed = missedSessions.find((m) => linksMissed(c, m)) || null;
+      return {
+        id: c.id,
+        session: c,
+        student: studentFor(c),
+        missedSession: missed,
+        makeupForDate: c.makeupForDate || missed?.date || '',
+        status: c.cancelled
+          ? 'Cancelled'
+          : isSessionConducted(c)
+            ? 'Completed'
+            : isAbsenceMark(c.studentMark)
+              ? 'Coverup Missed'
+              : c.date && c.date < refDate
+                ? 'Awaiting Attendance'
+                : 'Scheduled',
+      };
+    })
+    .sort(
+      (a, b) =>
+        (b.session.date || '').localeCompare(a.session.date || '') ||
+        (b.session.time || '').localeCompare(a.session.time || '')
+    );
+
+  const needs = records.filter((r) => r.missedSession && r.status === 'Needs Coverup');
+  const scheduled = records.filter((r) => r.status === 'Scheduled');
+  const completed = records.filter((r) => r.status === 'Completed');
+  const studentKeys = new Set(needs.map((r) => r.student.id || normalize(r.student.name)));
+
+  return {
+    records,
+    needs,
+    scheduled,
+    completed,
+    history,
+    counts: {
+      needs: needs.length,
+      scheduled: scheduled.length,
+      completed: completed.length,
+      cancelled: history.filter((h) => h.status === 'Cancelled').length,
+      missedCoverups: history.filter((h) => h.status === 'Coverup Missed').length,
+      awaitingAttendance: history.filter((h) => h.status === 'Awaiting Attendance').length,
+      students: studentKeys.size,
+      totalMissed: missedSessions.length,
+      totalCoverups: coverups.length,
+    },
+  };
+}
+
 export function getStudentAttendanceCalendar(student, data, yearInput, monthIndexInput) {
   const today = todayISO();
   const [defY, defM] = today.split('-').map(Number);
@@ -5602,6 +5734,57 @@ export function scheduleCoverupClass(data, payload = {}) {
     notes:
       String(payload.notes || '').trim() ||
       (payload.makeupForDate ? `Coverup for missed class on ${payload.makeupForDate}` : 'Coverup class'),
+  });
+}
+
+// Edit an existing coverup class (date, time, teacher, notes). The link to the
+// missed class (makeupForDate / makeupForSessionId) is preserved, and every
+// booking rule (teacher 1-hour window, no duplicates) is enforced again.
+export function updateCoverupClass(data, coverupId, payload = {}) {
+  const existing = (data?.sessions || []).find((s) => s.id === coverupId && s.type === 'Coverup');
+  if (!existing) return { ok: false, error: 'That coverup class could not be found.' };
+  if (existing.cancelled) return { ok: false, error: 'This coverup class was cancelled. Schedule a new one instead.' };
+  if (isSessionConducted(existing)) {
+    return { ok: false, error: 'This coverup class was already conducted, so it cannot be rescheduled.' };
+  }
+  if (!payload.teacher) return { ok: false, error: 'Select a teacher for the coverup class.' };
+  if (!payload.date || !payload.time) {
+    return { ok: false, error: 'Select both date and start time (PKT) for the coverup class.' };
+  }
+
+  return upsertRecord(data, 'sessions', {
+    ...existing,
+    _existing: existing.id,
+    date: payload.date,
+    time: payload.time,
+    end: payload.end || '',
+    duration: Number(payload.duration) || existing.duration || 30,
+    teacher: payload.teacher,
+    notes: String(payload.notes ?? existing.notes ?? '').trim(),
+    rescheduledAt: todayISO(),
+  });
+}
+
+// Cancel a scheduled coverup class. The missed class automatically reopens as
+// "Needs Coverup" (the ledger only counts active coverups) and the cancelled
+// coverup stays in the track record with the reason.
+export function cancelCoverupClass(data, coverupId, reason = '') {
+  const existing = (data?.sessions || []).find((s) => s.id === coverupId && s.type === 'Coverup');
+  if (!existing) return { ok: false, error: 'That coverup class could not be found.' };
+  if (existing.cancelled) return { ok: false, error: 'This coverup class is already cancelled.' };
+  if (isSessionConducted(existing)) {
+    return { ok: false, error: 'This coverup class was already conducted, so it cannot be cancelled.' };
+  }
+
+  const note = String(reason || '').trim();
+  return upsertRecord(data, 'sessions', {
+    ...existing,
+    _existing: existing.id,
+    cancelled: true,
+    status: 'Cancelled',
+    cancelReason: note,
+    cancelledAt: todayISO(),
+    notes: [existing.notes, note ? `Cancelled: ${note}` : 'Coverup cancelled'].filter(Boolean).join(' · '),
   });
 }
 
@@ -6475,6 +6658,39 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
           detail: `${d.time ? timeLabel(d.time) : 'Time TBD'}${d.course ? ` · ${d.course}` : ''}.`,
           fixLabel: 'Assign Teacher',
           action: { type: 'edit_record', table: 'demos', record: d },
+        });
+      }
+      break;
+    }
+
+    case 'Reschedule': {
+      const board = getRescheduleBoard(data);
+      for (const r of board.needs.slice(0, 5)) {
+        push({
+          id: `rs-need-${r.missedSession.id}`,
+          severity: 'warning',
+          badge: 'Coverup Needed',
+          title: `${r.student.name} needs a coverup for ${prettyDate(r.missedSession.date)}`,
+          detail: `${r.reason}${r.missedSession.teacher ? ` · ${r.missedSession.teacher}` : ''}.`,
+          fixLabel: 'Schedule Coverup',
+          action: {
+            type: 'open_calendar',
+            student: r.student,
+            initialDate: r.missedSession.date,
+            initialCoverupForDate: r.missedSession.date,
+          },
+        });
+      }
+      const missedCoverups = board.history.filter((h) => h.status === 'Coverup Missed');
+      for (const h of missedCoverups.slice(0, 3)) {
+        push({
+          id: `rs-missed-coverup-${h.id}`,
+          severity: 'warning',
+          badge: 'Coverup Missed',
+          title: `${h.student.name} missed the coverup on ${prettyDate(h.session.date)}`,
+          detail: `Originally for ${prettyDate(h.makeupForDate)}. Schedule it again or mark attendance.`,
+          fixLabel: 'Open Reschedule',
+          action: { type: 'go', page: 'Reschedule' },
         });
       }
       break;

@@ -8,6 +8,7 @@ import {
   Edit3,
   ExternalLink,
   GraduationCap,
+  MessageCircle,
   PhoneCall,
   Plus,
   Search,
@@ -558,6 +559,7 @@ export function FollowUpsPage({
   onNotify,
   onOpenQuickView,
   askPrompt,
+  onSendWhatsApp,
 }) {
   const { canEdit, can } = usePermissions();
   const canAdmissions = can ? can('admissions') : canEdit;
@@ -858,6 +860,28 @@ export function FollowUpsPage({
                         onClick={() => copyShareInfo(item)}
                       >
                         <Copy size={14} /> Copy Payment Info
+                      </Button>
+                    )}
+                    {canFinance && onSendWhatsApp && (can ? can('messaging') : canEdit) && (
+                      <Button
+                        variant="soft"
+                        size="sm"
+                        onClick={() =>
+                          onSendWhatsApp(
+                            [item],
+                            () =>
+                              buildPaymentShareText({
+                                studentName: item.name,
+                                plan: item.plan,
+                                fee: item.fee,
+                                includePlans: true,
+                                includeAccount: true,
+                              }),
+                            {}
+                          )
+                        }
+                      >
+                        <MessageCircle size={14} /> Send Fee Reminder
                       </Button>
                     )}
                     {whatsappHref(item.whatsapp || item.contact) && (

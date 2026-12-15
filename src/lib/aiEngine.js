@@ -46,6 +46,7 @@ import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom
   assignZoomAccounts,
   auditAndRepairDatabase,
   bulkUpdateRecords,
+  cancelCoverupClass,
   confirmPaymentAndEnroll,
   convertLeadToDemo,
   deleteCourse,
@@ -62,6 +63,7 @@ import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom
   getOverdueSessions,
   getPagePendingIssues,
   getPendingAttendance,
+  getRescheduleBoard,
   getScheduleConflicts,
   getTeacherPayoutReport,
   getTeacherStudentsAndClasses,
@@ -73,6 +75,7 @@ import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom
   toggleSessionConducted,
   toggleTaskChecklistItem,
   toggleTaskStatus,
+  updateCoverupClass,
   updateFollowUpDetails,
   upsertCourse,
   upsertRecord,
@@ -246,6 +249,7 @@ export function aiDataSnapshot(data, context = {}) {
   const conflicts = getScheduleConflicts(data);
   const followUpPipeline = getFollowUpPipeline(data, today);
   const coverupOverview = getAllCoverupOverview(data);
+  const rescheduleBoard = getRescheduleBoard(data);
   const currentPageIssues = getPagePendingIssues(data, context.page || 'Dashboard', today);
   const payoutMonth = getTeacherPayoutReport(data, { month: today.slice(0, 7) });
   const payoutAll = getTeacherPayoutReport(data);
@@ -342,6 +346,10 @@ export function aiDataSnapshot(data, context = {}) {
       awaitingPaymentCount: followUpPipeline.counts.awaitingPayment,
       pendingCoverupsCount: coverupOverview.counts.needsCoverup,
       scheduledCoverupsCount: coverupOverview.counts.scheduled,
+      completedCoverupsCount: coverupOverview.counts.completed,
+      coverupTrackRecordCount: rescheduleBoard.counts.totalCoverups,
+      missedCoverupsCount: rescheduleBoard.counts.missedCoverups,
+      cancelledCoverupsCount: rescheduleBoard.counts.cancelled,
     },
     students: cap(data.students, 100).map(({ id, name, age, course, teacher, joined, status, plan, days, time, payment, paymentAmount, paymentDate, fee, email, contact, whatsapp, followup, zoom, roll, relatedTo, relationType, studyTogether }) => ({
       id,
@@ -585,6 +593,19 @@ export function aiDataSnapshot(data, context = {}) {
         teacher: x.coverupSession.teacher,
         makeupForDate: x.coverupSession.makeupForDate,
       })),
+      // Reschedule track record: every coverup class ever arranged, including
+      // completed, missed and cancelled ones, so the agent can answer "what
+      // happened to this missed class?" without losing history.
+      trackRecord: cap(rescheduleBoard.history, 40).map((h) => ({
+        coverupId: h.session.id,
+        student: h.student.name,
+        missedDate: h.makeupForDate,
+        coverupDate: h.session.date,
+        time: h.session.time,
+        teacher: h.session.teacher,
+        status: h.status,
+        notes: h.session.notes,
+      })),
     },
     courseCatalog: hideCoursesInSnapshot
       ? null
@@ -702,7 +723,7 @@ RESPONSE STYLE (CRITICAL):
 - ${canWrite ? "You are the academy admin's operations assistant with full database CRUD rights, not a development or audit tool. Never proactively suggest database audits or sync checks; instead proactively suggest admin tasks: pending student fees, follow-ups, demo bookings, and today's/week's class schedule." : 'You are the academy admin\'s operations assistant in READ-ONLY mode: nobody authorized is signed in. You may read, search, summarize, and explain academy records, but you must NEVER create, update, delete, or mark any record (especially tasks), and you must NEVER emit an academy-action block. If asked to make a change, briefly say the admin must sign in with an authorized account first.'}
 - TEACHER CONFLICT RULE: Never assign a teacher to a regular class, demo, or coverup class when they already have an overlapping regular class (on any day of the student's weekly schedule), demo, or coverup class. Every booking reserves a minimum 1-hour scheduling window from its start time (even for 30-min classes/demos) for error and time management.
 - TEACHER WEEKLY WORKING HOURS RULE: Snapshot teacherWorkloads includes weeklyHours (per-day {from,to} PKT, null = day off) and weeklyHoursLabel (e.g. "Mon 3–7 PM · Tue–Sun 6–10 PM"), parsed from the teacher's Availability notes when no structured hours are saved. When recommending or assigning a teacher for a demo or regular class, only pick times inside that weekday's saved hours (the full 1-hour booking window must fit) and never on a day off; if a teacher has no saved hours for a day, treat them as flexible that day. Existing bookings outside saved hours appear in scheduleConflicts as Outside Teacher Hours — when asked to review conflicts, name the student, weekday, booked time, and the teacher's saved hours, then suggest moving the booking into hours (or updating the teacher's hours/editing the teacher record with weeklyHours). A student may run at different times on different weekdays (student dayTimes / per-day slot times) — when those fit the teacher's hours, prefer that over moving the student to another teacher.
-- COVERUP CLASSES & JOINING-DATE ATTENDANCE: Enrolled attendance starts on the student's joining date — never generate or count classes before it. Whenever a regular class from the joining date onward was NOT conducted — for ANY reason (student Absent/Excused, teacher Absent/Excused, both Present but marked Not Conducted, mixed marks, or a past class still unmarked; never cancelled/future classes) — it can be rescheduled as a Coverup Class, and a coverup task auto-opens in Tasks until covered. Use schedule_coverup_class (never duplicate active coverups for the same missed date) ONLY when the teacher has a completely free 1-hour window on that date/time (no demo, regular class, or coverup class). Snapshot coverupsOverview.needsCoverup includes teacherMark, reason and conducted so you can name exactly why each class needs a coverup.
+- COVERUP CLASSES, RESCHEDULE & JOINING-DATE ATTENDANCE: Enrolled attendance starts on the student's joining date — never generate or count classes before it. Whenever a regular class from the joining date onward was NOT conducted — for ANY reason (student Absent/Excused, teacher Absent/Excused, both Present but marked Not Conducted, mixed marks, or a past class still unmarked; never cancelled/future classes) — it can be rescheduled as a Coverup Class, and a coverup task auto-opens in Tasks until covered. The Reschedule page (sidebar, Daily Work) is the single place for this: it lists every leftover regular class under Needs Coverup, every arranged coverup under Scheduled, and the complete Track Record (completed, missed and cancelled coverups are never deleted). Use schedule_coverup_class (never duplicate active coverups for the same missed date) ONLY when the teacher has a completely free 1-hour window on that date/time (no demo, regular class, or coverup class). Use reschedule_coverup_class to move an existing scheduled coverup (coverupId from snapshot coverupsOverview.trackRecord) and cancel_coverup_class to cancel it with a reason — cancelling reopens the missed class in Needs Coverup and keeps the cancelled coverup in the record. Snapshot coverupsOverview.needsCoverup includes teacherMark, reason and conducted, and coverupsOverview.trackRecord holds the full history, so you can name exactly why each class needs a coverup and what already happened to it.
 - DEMO SPARE-SLOT EXCEPTION: Strictly for demos (never for regular enrollments or coverup classes), if a regular student is not taking class on that specific date, first propose marking that regular student Absent or Excused for that date, then assign the demo (you can bundle both in a batch_actions block).
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
@@ -765,7 +786,11 @@ Supported action schemas:
   {"action":"confirm_payment_and_enroll","name":"...","studentId":"P-...","demoId":"D-...","payment":"Paid","fee":"5000","paymentAmount":"5000","plan":"4 days a week","teacher":"...","days":"Monday, Tuesday, Thursday, Friday","time":"18:00"}
   {"action":"mark_followup_not_joining","name":"...","studentId":"P-...","demoId":"D-...","reason":"..."}
 - Schedule a synced Coverup Class (any Not Conducted regular class can be rescheduled — student/teacher absent or excused, present but marked not conducted, or past unmarked; strictly requires free 1-hour teacher window & prevents duplicate coverups for same missed date):
-  {"action":"schedule_coverup_class","studentName":"...","teacher":"...","date":"YYYY-MM-DD","time":"HH:MM","makeupForDate":"YYYY-MM-DD","notes":"..."}
+  {"action":"schedule_coverup_class","studentName":"...","teacher":"...","date":"YYYY-MM-DD","time":"HH:MM","makeupForDate":"YYYY-MM-DD","makeupForSessionId":"S-...","notes":"..."}
+- Move an already scheduled Coverup Class (keeps it linked to the same missed class; the 1-hour window and no-overlap rules are checked again):
+  {"action":"reschedule_coverup_class","coverupId":"S-...","teacher":"...","date":"YYYY-MM-DD","time":"HH:MM","notes":"..."}
+- Cancel a scheduled Coverup Class with an optional reason (the missed class reopens as Needs Coverup; the cancelled coverup stays in the track record):
+  {"action":"cancel_coverup_class","coverupId":"S-...","reason":"..."}
 - Convert a lead into a scheduled demo:
   {"action":"convert_lead_to_demo","leadId":"L-...","record":{"date":"YYYY-MM-DD","time":"17:00","teacher":"..."}}
 - Audit and auto-repair relational sync issues:
@@ -1866,6 +1891,18 @@ export function describeAiAction(action, data) {
   if (action.action === 'schedule_coverup_class') {
     return [`Schedule coverup class for ${resolvePersonLabel(data, action)} on ${action.date} at ${fmtTime(action.time)} with ${action.teacher}${action.makeupForDate ? ` (for missed ${action.makeupForDate})` : ''}`];
   }
+  if (action.action === 'reschedule_coverup_class') {
+    const coverup = (data?.sessions || []).find((s) => s.id === action.coverupId);
+    return [
+      `Move coverup class for ${coverup?.name || resolvePersonLabel(data, action)} to ${action.date} at ${fmtTime(action.time)} with ${action.teacher}`,
+    ];
+  }
+  if (action.action === 'cancel_coverup_class') {
+    const coverup = (data?.sessions || []).find((s) => s.id === action.coverupId);
+    return [
+      `Cancel coverup class for ${coverup?.name || resolvePersonLabel(data, action)}${action.reason ? ` (${action.reason})` : ''} and reopen the missed class`,
+    ];
+  }
   if (action.action === 'convert_lead_to_demo') {
     const lead = (data?.leads || []).find((l) => l.id === action.leadId);
     return [`Book demo for lead "${lead?.name || resolvePersonLabel(data, action)}" and mark lead as Demo Booked`];
@@ -2458,6 +2495,26 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
     };
   }
 
+  if (action.action === 'reschedule_coverup_class') {
+    const res = updateCoverupClass(data, action.coverupId, action);
+    if (!res.ok) return { ok: false, data, summary: res.error };
+    return {
+      ok: true,
+      data: res.data,
+      summary: `Moved the coverup class for ${res.record?.name || resolvePersonLabel(data, action)} to ${action.date} at ${action.time}.`,
+    };
+  }
+
+  if (action.action === 'cancel_coverup_class') {
+    const res = cancelCoverupClass(data, action.coverupId, action.reason || '');
+    if (!res.ok) return { ok: false, data, summary: res.error };
+    return {
+      ok: true,
+      data: res.data,
+      summary: `Cancelled the coverup class for ${res.record?.name || resolvePersonLabel(data, action)}; the missed class is back in Needs Coverup and the cancelled coverup stays in the track record.`,
+    };
+  }
+
   if (action.action === 'convert_lead_to_demo') {
     const lead = (data.leads || []).find((l) => l.id === action.leadId);
     const res = convertLeadToDemo(data, action.leadId, action.record || {});
@@ -2525,12 +2582,17 @@ export function localFallbackAssistant(text, data) {
       .join('\n') || '- No pending follow-ups right now.'}`;
   }
 
-  if (q.includes('coverup') || q.includes('missed') || q.includes('makeup')) {
-    const ov = getAllCoverupOverview(data);
-    return `### Coverup Classes (${ov.counts.needsCoverup} needed, ${ov.counts.scheduled} scheduled)\n\n${ov.needsCoverup
+  if (q.includes('coverup') || q.includes('missed') || q.includes('makeup') || q.includes('reschedule')) {
+    const board = getRescheduleBoard(data);
+    const needsText = board.needs
       .slice(0, 8)
-      .map((x) => `- **${x.student.name}** — missed ${x.missedSession.date} (${coverupReasonFor(x.missedSession)} · ${x.missedSession.teacher || 'Unassigned'})`)
-      .join('\n') || '- All missed classes currently have coverups scheduled or completed.'}`;
+      .map((x) => `- **${x.student.name}** — missed ${x.missedSession.date} (${x.reason} · ${x.missedSession.teacher || 'Unassigned'})`)
+      .join('\n');
+    const scheduledText = board.scheduled
+      .slice(0, 6)
+      .map((x) => `- **${x.student.name}** — coverup ${x.coverup.date}${x.coverup.time ? ` ${x.coverup.time}` : ''} with ${x.coverup.teacher || 'Unassigned'} (for ${x.missedSession?.date || x.coverup.makeupForDate || 'missed class'})`)
+      .join('\n');
+    return `### Reschedule & Coverups (${board.counts.needs} needed, ${board.counts.scheduled} scheduled, ${board.counts.completed} completed)\n\n${needsText || '- No regular class is waiting for a coverup.'}${scheduledText ? `\n\n**Scheduled coverups**\n${scheduledText}` : ''}`;
   }
 
   if (q.includes('enroll') || q.includes('student')) {

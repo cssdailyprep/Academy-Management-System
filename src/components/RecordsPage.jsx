@@ -14,6 +14,7 @@ import {
   GraduationCap,
   GraduationCap as StudentIcon,
   Link2,
+  MessageCircle,
   MoreHorizontal,
   PhoneCall,
   Plus,
@@ -169,6 +170,26 @@ async function copyTextToClipboard(text) {
   }
 }
 
+/**
+ * Column widths for the desktop table (% of table width). Without an
+ * explicit width a `table-fixed` column sizes to its longest cell (long
+ * subjects, nowrap times, status selects), stretching the table past its
+ * card so the right side gets cut — every column must have a width and
+ * they must total 100 INCLUDING checkbox and actions (a missing width
+ * squeezed actions to 0px; summing data columns to 100 plus a separate
+ * fixed checkbox starved them). Text wraps in-cell.
+ */
+const TABLE_COL_WIDTHS = {
+  intake: [3, 12, 10, 11, 11, 11, 9, 11, 22],
+  students: [3, 14, 12, 12, 13, 9, 11, 9, 17],
+  demos: [3, 12, 10, 11, 12, 8, 10, 9, 25],
+  leads: [3, 27, 14, 13, 10, 10, 23],
+  teachers: [3, 17, 9, 11, 15, 13, 9, 23],
+  sessions: [3, 16, 10, 9, 13, 12, 12, 25],
+  zoom: [3, 18, 10, 18, 16, 10, 25],
+  users: [3, 31, 20, 18, 10, 18],
+};
+
 function getTableSortConfig(table) {
   switch (table) {
     case 'intake':
@@ -178,10 +199,10 @@ function getTableSortConfig(table) {
         columns: [
           { key: 'route', label: 'ROUTE', sortKey: 'route' },
           { key: 'course', label: 'COURSE', sortKey: 'course' },
-          { key: 'phone', label: 'PHONE / WHATSAPP', sortKey: 'phone' },
+          { key: 'phone', label: 'PHONE', sortKey: 'phone' },
           { key: 'teacher', label: 'TEACHER', sortKey: 'teacher' },
           { key: 'payment', label: 'PAYMENT', sortKey: 'payment' },
-          { key: 'stage', label: 'STAGE / FOLLOW-UP', sortKey: 'stage' },
+          { key: 'stage', label: 'STAGE', sortKey: 'stage' },
         ],
         options: [
           { key: 'name', label: 'Name', type: 'text', getValue: (r) => r.name || r.id },
@@ -224,11 +245,11 @@ function getTableSortConfig(table) {
         defaultSort: { key: 'dateTime', dir: 'desc' },
         primarySortKey: 'name',
         columns: [
-          { key: 'dateTime', label: 'DATE & TIME', sortKey: 'dateTime', defaultDir: 'desc' },
+          { key: 'dateTime', label: 'DATE', sortKey: 'dateTime', defaultDir: 'desc' },
           { key: 'course', label: 'COURSE', sortKey: 'course' },
-          { key: 'phone', label: 'PHONE / WHATSAPP', sortKey: 'phone' },
+          { key: 'phone', label: 'PHONE', sortKey: 'phone' },
           { key: 'preference', label: 'PREFERENCE', sortKey: 'preference' },
-          { key: 'teacher1', label: 'TEACHER 1 / RESPONSE', sortKey: 'teacher1' },
+          { key: 'teacher1', label: 'TEACHER 1', sortKey: 'teacher1' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
@@ -255,7 +276,7 @@ function getTableSortConfig(table) {
         primarySortKey: 'name',
         columns: [
           { key: 'course', label: 'COURSE', sortKey: 'course' },
-          { key: 'phone', label: 'PHONE / WHATSAPP', sortKey: 'phone' },
+          { key: 'phone', label: 'PHONE', sortKey: 'phone' },
           { key: 'source', label: 'SOURCE', sortKey: 'source' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
@@ -275,9 +296,9 @@ function getTableSortConfig(table) {
         primarySortKey: 'name',
         columns: [
           { key: 'studentsCount', label: 'STUDENTS', sortKey: 'studentsCount', defaultDir: 'desc', getValue: (r) => r._studentsCount || 0 },
-          { key: 'classesCount', label: 'WEEKLY CLASSES', sortKey: 'classesCount', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
+          { key: 'classesCount', label: 'CLASSES', sortKey: 'classesCount', defaultDir: 'desc', getValue: (r) => r._classesCount || 0 },
           { key: 'subjects', label: 'SUBJECTS', sortKey: 'subjects' },
-          { key: 'zoom', label: 'ZOOM ACCOUNT', sortKey: 'zoom' },
+          { key: 'zoom', label: 'ZOOM', sortKey: 'zoom' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
         options: [
@@ -322,7 +343,7 @@ function getTableSortConfig(table) {
         primarySortKey: 'person',
         columns: [
           { key: 'type', label: 'TYPE', sortKey: 'type' },
-          { key: 'id', label: 'ACCOUNT EMAIL', sortKey: 'id' },
+          { key: 'id', label: 'EMAIL', sortKey: 'id' },
           { key: 'meeting', label: 'MEETING LINK', sortKey: 'meeting' },
           { key: 'status', label: 'STATUS', sortKey: 'status' },
         ],
@@ -385,6 +406,7 @@ export function RecordsPage({
   onDemoDateFilterChange,
   readOnly = false,
   onNotify,
+  onSendWhatsApp,
 }) {
   const cfg = TABLES[table];
   const { canEdit, canManageStaff, can, canEditTable } = usePermissions();
@@ -786,7 +808,15 @@ export function RecordsPage({
               </>
             }
           >
-            <span className="block break-words">{row.subjects}</span>
+            <span className="block break-words" title={row.subjects}>{
+              // List shows a short preview only (max 2 subjects + count) so a
+              // long subject list cannot stretch the row; the full list is
+              // one hover away (TeacherCellTip) and in the detail modal.
+              (() => {
+                const list = String(row.subjects).split(',').map((s) => s.trim()).filter(Boolean);
+                return list.length > 2 ? `${list.slice(0, 2).join(', ')} +${list.length - 2} more` : row.subjects;
+              })()
+            }</span>
           </TeacherCellTip>
         ) : (
           <span key="subj" className="block break-words text-muted">—</span>
@@ -1251,18 +1281,58 @@ export function RecordsPage({
                     Mark Contacted
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    exportRows(
-                      table,
-                      rows.filter((r) => selectedIds.includes(r.id))
-                    )
-                  }
-                >
-                  <ArrowDownToLine size={13} /> Export selected
-                </Button>
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      exportRows(table, rows.filter((r) => selectedIds.includes(r.id)))
+                    }
+                  >
+                    <ArrowDownToLine size={13} /> XLSX
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      exportRows(table, rows.filter((r) => selectedIds.includes(r.id)), 'csv')
+                    }
+                  >
+                    CSV
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      exportRows(table, rows.filter((r) => selectedIds.includes(r.id)), 'pdf')
+                    }
+                  >
+                    Print / PDF
+                  </Button>
+                </span>
+                {onSendWhatsApp && (can ? can('messaging') : canEdit) && ['students', 'demos', 'leads', 'intake', 'teachers'].includes(table) && (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() => {
+                      const sel = rows.filter((r) => selectedIds.includes(r.id));
+                      const kind =
+                        table === 'teachers'
+                          ? 'Teacher update'
+                          : table === 'demos'
+                            ? 'Demo/ class reminder'
+                            : 'Academy update';
+                      onSendWhatsApp(
+                        sel,
+                        (t) =>
+                          `Assalamu Alaikum ${t.name},\n\nSYB Hedayat Academy ki taraf se ${kind}: aaj ki class/demo ki timing aur details academy desk se confirm kar lein. Koi sawal ho to yahin reply kar dein.\n\n— SYB Hedayat Academy Desk`,
+                        { onDone: () => setSelectedIds([]) }
+                      );
+                    }}
+                  >
+                    <MessageCircle size={13} /> WhatsApp selected
+                  </Button>
+                )}
                 {table !== 'users' && canDeleteInTable && (
                   <Button
                     size="sm"
@@ -1310,8 +1380,8 @@ export function RecordsPage({
             />
           ) : (
             <>
-              {/* Mobile Cards */}
-              <div className="divide-y divide-line md:hidden">
+              {/* Phone / tablet cards (below xl) — every field visible, no cut table */}
+              <div className="divide-y divide-line xl:hidden">
                 {pagedRows.map((row) => {
                   const name = row.name || row.person || row.id;
                   const active = selectedRow?.id === row.id;
@@ -1325,6 +1395,16 @@ export function RecordsPage({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          {!readOnly && (
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(row.id)}
+                              onChange={() => toggleOne(row.id)}
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={`Select ${name}`}
+                              className="mt-1 size-4 shrink-0 accent-brand"
+                            />
+                          )}
                           <div className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold text-brand">
                             {String(name)[0]?.toUpperCase()}
                           </div>
@@ -1390,6 +1470,7 @@ export function RecordsPage({
                             <CopyChip value={row.email} />
                           </div>
                         ) : null}
+                        {table === 'demos' && row.response1 ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Response: </span>{row.response1}</div> : null}
                         {table === 'demos' && row.teacherPreference ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Preference: </span>{row.teacherPreference}</div> : null}
                         {table === 'demos' && row.backup2 ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Teacher 2: </span>{row.backup2}</div> : null}
                         {table === 'leads' && row.source ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Source: </span>{row.source}</div> : null}
@@ -1420,12 +1501,18 @@ export function RecordsPage({
                 })}
               </div>
 
-              {/* Desktop Table — fixed layout, cells wrap (nothing cut) instead of scrolling sideways */}
-              <div className="hidden overflow-hidden md:block">
+              {/* Desktop table (xl+) — fixed layout with explicit column
+                  widths, cells wrap; nothing scrolls sideways or is cut */}
+              <div className="hidden overflow-hidden xl:block">
                 <table className="w-full table-fixed border-collapse text-left text-xs">
+                  <colgroup>
+                    {(TABLE_COL_WIDTHS[table] || []).map((pct, i) => (
+                      <col key={i} style={{ width: `${pct}%` }} />
+                    ))}
+                  </colgroup>
                   <thead>
                     <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                      <th className="w-10 px-4 py-3">
+                      <th className="px-4 py-3 align-middle">
                         <input
                           type="checkbox"
                           checked={allOnPageSelected}
@@ -1456,7 +1543,7 @@ export function RecordsPage({
                           className="px-3 py-3"
                         />
                       ))}
-                      <th className="w-10 px-3 py-3" />
+                      <th className="px-3 py-3 align-middle text-right text-[11px] font-bold uppercase tracking-wider text-brand/90">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -1471,7 +1558,7 @@ export function RecordsPage({
                             active ? 'bg-mint/45' : 'hover:bg-pale/60'
                           }`}
                         >
-                          <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-4 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
                               checked={selectedIds.includes(row.id)}
@@ -1480,7 +1567,7 @@ export function RecordsPage({
                               className="size-3.5 accent-brand"
                             />
                           </td>
-                          <td className="max-w-0 px-3 py-3">
+                          <td className="max-w-0 px-3 py-3 align-middle">
                             <div className="flex min-w-0 items-center gap-2.5">
                               <div className="grid size-7 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold text-brand">
                                 {String(name)[0]?.toUpperCase()}
@@ -1508,12 +1595,12 @@ export function RecordsPage({
                             </div>
                           </td>
                           {renderCells(row).map((cell, ci) => (
-                            <td key={ci} className="max-w-0 px-3 py-3 align-top text-ink/85">
+                            <td key={ci} className="max-w-0 px-3 py-3 align-middle text-ink/85">
                               {cell}
                             </td>
                           ))}
-                          <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
-                            <div className="inline-flex items-center justify-end gap-1">
+                          <td className="px-3 py-3 text-right align-middle" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-end gap-1">
                               {table === 'demos' && canModifyTable && onQuickSave && (
                                 <select
                                   aria-label={`Demo status for ${name}`}
@@ -1521,7 +1608,7 @@ export function RecordsPage({
                                   onChange={(e) =>
                                     onQuickSave('demos', { ...row, status: e.target.value, _existing: row.id })
                                   }
-                                  className="h-7 rounded-md border border-line bg-white px-1.5 text-[11px] font-semibold text-ink outline-0 hover:border-brand/40"
+                                  className="h-7 w-full max-w-full min-w-0 rounded-md border border-line bg-white px-1.5 text-[11px] font-semibold text-ink outline-0 hover:border-brand/40"
                                 >
                                   {['Scheduled', 'Done', 'Successful', 'Unsuccessful', 'No show', 'Reschedule', 'Not joining', 'Cancelled'].map(
                                     (st) => (

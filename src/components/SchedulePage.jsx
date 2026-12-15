@@ -212,7 +212,7 @@ export function SchedulePage({
 
       <Card className="overflow-hidden">
         {/* Top Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 align-middle">
           <div className="inline-flex flex-wrap rounded-lg border border-line bg-pale p-0.5">
             {[
               ['Daily', 'Daily Schedule'],
@@ -364,7 +364,7 @@ export function SchedulePage({
             ) : (
               <>
                 {/* Mobile Cards */}
-                <div className="divide-y divide-line md:hidden">
+                <div className="divide-y divide-line xl:hidden">
                   {dailyItems.map((x) => (
                     <div key={x.id} className="flex flex-col gap-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -418,17 +418,25 @@ export function SchedulePage({
                   ))}
                 </div>
 
-                {/* Desktop Table */}
-                <div className="hidden overflow-hidden md:block">
+                {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+                <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col className="w-[10%]" />
+                      <col className="w-[9%]" />
+                      <col className="w-[18%]" />
+                      <col className="w-[16%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[33%]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                        <SortableTh label="Time" sortKey="time" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Type" sortKey="kind" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Student" sortKey="name" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Status" sortKey="status" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <th className="px-4 py-3 text-right">Actions</th>
+                        <SortableTh label="Time" sortKey="time" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Type" sortKey="kind" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student" sortKey="name" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Status" sortKey="status" sort={sortsByTab.Daily} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <th className="px-4 py-3 text-right align-middle">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -437,7 +445,7 @@ export function SchedulePage({
                           <td className="px-4 py-3 tabular-nums">
                             <TimeTag t={x.time} />
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <Badge status={x.kind === 'Demo' ? 'Scheduled' : 'Active'}>{x.kind}</Badge>
                           </td>
                           <td className="max-w-0 px-4 py-3 font-semibold text-ink">
@@ -462,7 +470,7 @@ export function SchedulePage({
                               )}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge status={x.studentMark || x.status}>
                                 {x.studentMark || x.status || 'Scheduled'}
@@ -472,7 +480,7 @@ export function SchedulePage({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3 text-right align-middle">
                             <div className="inline-flex items-center gap-1.5">
                               {x.kind === 'Class' && onQuickMark && (
                                 <>
@@ -621,7 +629,7 @@ export function SchedulePage({
               />
             ) : (
               <>
-                <div className="divide-y divide-line md:hidden">
+                <div className="divide-y divide-line xl:hidden">
                   {allSlots.map((slot) => (
                     <div key={slot.id} className="flex items-center justify-between gap-3 p-4">
                       <div className="min-w-0">
@@ -668,16 +676,24 @@ export function SchedulePage({
                   ))}
                 </div>
 
-                <div className="hidden overflow-hidden md:block">
+                <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col className="w-[22%]" />
+                      <col className="w-[18%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[24%]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                        <SortableTh label="Student" sortKey="studentName" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Weekday" sortKey="weekday" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Time" sortKey="time" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Status" sortKey="status" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <th className="px-4 py-3 text-right">Actions</th>
+                        <SortableTh label="Student" sortKey="studentName" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Weekday" sortKey="weekday" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Time" sortKey="time" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Status" sortKey="status" sort={sortsByTab.Slots} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <th className="px-4 py-3 text-right align-middle">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -710,7 +726,7 @@ export function SchedulePage({
                           <td className="px-4 py-3 tabular-nums">
                             <TimeTag t={slot.time} />
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge status={slot.status}>{slot.status}</Badge>
                               {slot.setupCheck && slot.setupCheck !== 'Ready' && slot.setupCheck !== 'Closed' && (
@@ -718,7 +734,7 @@ export function SchedulePage({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3 text-right align-middle">
                             <div className="inline-flex gap-1.5">
                               {slot.status === 'Review' && onApproveSlot && slot.teacher && slot.time && (
                                 <Button

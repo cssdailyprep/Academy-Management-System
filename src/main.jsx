@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as XLSX from 'xlsx';
 import { createClient } from '@supabase/supabase-js';
@@ -24,6 +24,7 @@ import {
   EyeOff,
   Gamepad2,
   GraduationCap,
+  History,
   LayoutDashboard,
   Link,
   Link2,
@@ -36,6 +37,7 @@ import {
   Menu,
   PhoneCall,
   Plus,
+  RotateCcw,
   Search,
   Settings,
   Shield,
@@ -71,6 +73,7 @@ import {
   addTaskChecklistItem,
   approveReviewSlot,
   bulkUpdateRecords,
+  cancelCoverupClass,
   confirmPaymentAndEnroll,
   convertLeadToDemo,
   createSessionsForDate,
@@ -96,6 +99,7 @@ import {
   toggleSessionReviewed,
   toggleTaskChecklistItem,
   toggleTaskStatus,
+  updateCoverupClass,
   updateFollowUpDetails,
   upsertCourse,
   upsertRecord,
@@ -116,29 +120,51 @@ import {
   runGoalLoop,
 } from './lib/goalEngine.js';
 import { ChatPanel } from './components/ChatPanel.jsx';
-import { OverviewPage } from './components/OverviewPage.jsx';
-import { TasksPage } from './components/TasksPage.jsx';
-import { EventsPage } from './components/EventsPage.jsx';
-import { SchedulePage } from './components/SchedulePage.jsx';
-import { AttendancePage } from './components/AttendancePage.jsx';
-import { StudentAttendanceModal } from './components/StudentAttendanceModal.jsx';
-import { IssuesPage } from './components/IssuesPage.jsx';
-import { FollowUpsPage } from './components/FollowUpsPage.jsx';
+// Code-splitting: secondary pages load on demand so first paint stays fast
+// on phones. Record modals/detail stay eager (daily path).
+const OverviewPage = lazy(() => import('./components/OverviewPage.jsx').then((m) => ({ default: m.OverviewPage })));
+const TasksPage = lazy(() => import('./components/TasksPage.jsx').then((m) => ({ default: m.TasksPage })));
+const EventsPage = lazy(() => import('./components/EventsPage.jsx').then((m) => ({ default: m.EventsPage })));
+const SchedulePage = lazy(() => import('./components/SchedulePage.jsx').then((m) => ({ default: m.SchedulePage })));
+const AttendancePage = lazy(() => import('./components/AttendancePage.jsx').then((m) => ({ default: m.AttendancePage })));
+const ReschedulePage = lazy(() => import('./components/ReschedulePage.jsx').then((m) => ({ default: m.ReschedulePage })));
+const StudentAttendanceModal = lazy(() =>
+  import('./components/StudentAttendanceModal.jsx').then((m) => ({ default: m.StudentAttendanceModal }))
+);
+const IssuesPage = lazy(() => import('./components/IssuesPage.jsx').then((m) => ({ default: m.IssuesPage })));
+const FollowUpsPage = lazy(() => import('./components/FollowUpsPage.jsx').then((m) => ({ default: m.FollowUpsPage })));
 import { PageIssueBanner } from './components/PageIssueBanner.jsx';
-import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
-import { LeadMessagesPage } from './components/LeadMessagesPage.jsx';
-import { StudentLinksPage } from './components/StudentLinksPage.jsx';
+const PaymentDetailsPage = lazy(() =>
+  import('./components/PaymentDetailsPage.jsx').then((m) => ({ default: m.PaymentDetailsPage }))
+);
+const LeadMessagesPage = lazy(() =>
+  import('./components/LeadMessagesPage.jsx').then((m) => ({ default: m.LeadMessagesPage }))
+);
+const StudentLinksPage = lazy(() =>
+  import('./components/StudentLinksPage.jsx').then((m) => ({ default: m.StudentLinksPage }))
+);
 import { deleteStudentLink, upsertStudentLink } from './lib/studentLinks.js';
-import { CoursesPage } from './components/CoursesPage.jsx';
-import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
-import { RecordsPage } from './components/RecordsPage.jsx';
+const CoursesPage = lazy(() => import('./components/CoursesPage.jsx').then((m) => ({ default: m.CoursesPage })));
+const TeacherPayoutsPage = lazy(() =>
+  import('./components/TeacherPayoutsPage.jsx').then((m) => ({ default: m.TeacherPayoutsPage }))
+);
+const RecordsPage = lazy(() => import('./components/RecordsPage.jsx').then((m) => ({ default: m.RecordsPage })));
 import { RecordDetail } from './components/RecordDetail.jsx';
 import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
-import { SettingsPage } from './components/SettingsPage.jsx';
-import { StaffAccessPage, StaffAccountModal } from './components/StaffAccessPage.jsx';
-import { WhatsAppBotPage } from './components/WhatsAppBotPage.jsx';
-import { WhatsAppInboxPage } from './components/WhatsAppInboxPage.jsx';
-import { ZoomPage } from './components/ZoomPage.jsx';
+const SettingsPage = lazy(() => import('./components/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage })));
+const StaffAccessPage = lazy(() =>
+  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccessPage }))
+);
+const StaffAccountModal = lazy(() =>
+  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccountModal }))
+);
+const WhatsAppBotPage = lazy(() =>
+  import('./components/WhatsAppBotPage.jsx').then((m) => ({ default: m.WhatsAppBotPage }))
+);
+const WhatsAppInboxPage = lazy(() =>
+  import('./components/WhatsAppInboxPage.jsx').then((m) => ({ default: m.WhatsAppInboxPage }))
+);
+const ZoomPage = lazy(() => import('./components/ZoomPage.jsx').then((m) => ({ default: m.ZoomPage })));
 import {
   addZoomMeeting,
   applyZoomAttendance,
@@ -174,6 +200,8 @@ import {
   permissionLabel,
   resolveMember,
 } from './lib/permissions.js';
+import { printScheduleSheet } from './lib/printDocs.js';
+import { buildDailyWhatsAppSummary } from './lib/dailyWhatsApp.js';
 import {
   appendMessages,
   conversationToChat,
@@ -518,7 +546,7 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)]">
-          <div className="divide-y divide-line md:hidden">
+          <div className="divide-y divide-line xl:hidden">
             {visible.map((d) => (
               <div key={d.id || `${d.name}-${d.date}-${d.time}`} className="space-y-1.5 p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -535,16 +563,24 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
               </div>
             ))}
           </div>
-          <div className="hidden overflow-hidden md:block">
+          <div className="hidden overflow-hidden xl:block">
             <table className="w-full table-fixed border-collapse text-left text-xs">
+              <colgroup>
+                <col className="w-[20%]" />
+                <col className="w-[16%]" />
+                <col className="w-[18%]" />
+                <col className="w-[16%]" />
+                <col className="w-[13%]" />
+                <col className="w-[17%]" />
+              </colgroup>
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                  <th className="px-4 py-3">Student</th>
-                  <th className="px-3 py-3">Date & Time</th>
-                  <th className="px-3 py-3">Course</th>
-                  <th className="px-3 py-3">Teacher</th>
-                  <th className="px-3 py-3">Phone / WhatsApp</th>
-                  <th className="px-3 py-3">Status</th>
+                  <th className="px-4 py-3 align-middle">Student</th>
+                  <th className="px-3 py-3 align-middle">Date & Time</th>
+                  <th className="px-3 py-3 align-middle">Course</th>
+                  <th className="px-3 py-3 align-middle">Teacher</th>
+                  <th className="px-3 py-3 align-middle">Phone / WhatsApp</th>
+                  <th className="px-3 py-3 align-middle">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -557,7 +593,7 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
                     <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-words">{d.course || '—'}</span></td>
                     <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-words">{d.teacher || d.backup1 || 'Unassigned'}</span></td>
                     <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-all">{d.whatsapp || d.contact || '—'}</span></td>
-                    <td className="px-3 py-3">
+                    <td className="px-3 py-3 align-middle">
                       <span className="inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
                       {d.enrollment === 'Enrolled' && (
                         <span className="ml-1 inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">Enrolled</span>
@@ -720,6 +756,33 @@ function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState(0);
+  const [pendingSaves, setPendingSaves] = useState(0);
+  const [uiPrefs, setUiPrefs] = useState(() => {
+    try {
+      const raw = localStorage.getItem('syb_ui_prefs');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        density: parsed?.density === 'compact' ? 'compact' : 'comfortable',
+        fontSize: ['sm', 'md', 'lg'].includes(parsed?.fontSize) ? parsed.fontSize : 'md',
+      };
+    } catch {
+      return { density: 'comfortable', fontSize: 'md' };
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('syb_ui_prefs', JSON.stringify(uiPrefs));
+    } catch {
+      // preferences only — never academy data
+    }
+    const root = document.documentElement;
+    if (uiPrefs.fontSize === 'md') root.removeAttribute('data-font-size');
+    else root.setAttribute('data-font-size', uiPrefs.fontSize);
+    if (uiPrefs.density === 'compact') root.setAttribute('data-density', 'compact');
+    else root.removeAttribute('data-density');
+  }, [uiPrefs]);
   const notifRef = useRef(null);
 
   const [paletteRecents, setPaletteRecents] = useState(() => {
@@ -757,6 +820,23 @@ function App() {
     return 'success';
   };
 
+  // Undo history: every undoable change records {label, snapshot} so the
+  // Recent Changes panel can restore any of the last 20 actions, not just
+  // the most recent toast. In-memory only (never academy data in storage).
+  const [undoHistory, setUndoHistory] = useState([]);
+  const recordUndo = (label, snapshot) => {
+    if (!snapshot) return;
+    setUndoHistory((prev) =>
+      [{ id: `undo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, label: String(label || 'Change').slice(0, 120), at: Date.now(), snapshot }, ...prev].slice(0, 20)
+    );
+  };
+  const restoreUndoEntry = (entry) => {
+    if (!entry?.snapshot) return;
+    setData(entry.snapshot);
+    setUndoHistory((prev) => prev.filter((x) => x.id !== entry.id));
+    pushToast({ message: `Undid: ${entry.label}`, kind: 'info' });
+  };
+
   const notify = (message, undoSnapshot = null, options = {}) => {
     const text = String(message || '');
     if (!text) {
@@ -764,6 +844,7 @@ function App() {
       return;
     }
     const kind = options.kind || detectToastKind(text);
+    if (undoSnapshot) recordUndo(text, undoSnapshot);
     pushToast({
       message: text,
       kind,
@@ -998,16 +1079,22 @@ function App() {
   };
 
   const queueCloudSave = (payload) => {
+    setPendingSaves((n) => n + 1);
     saveChainRef.current = saveChainRef.current
       .catch(() => {})
       .then(async () => {
-        if (!cloudWritableRef.current) return { ok: false, error: 'Not connected to the shared database yet.' };
+        if (!cloudWritableRef.current) {
+          setPendingSaves((n) => Math.max(0, n - 1));
+          return { ok: false, error: 'Not connected to the shared database yet.' };
+        }
         setSync('Saving…');
         const result = await writeCloud(payload);
+        setPendingSaves((n) => Math.max(0, n - 1));
         if (result.ok) {
           retryCountRef.current = 0;
           setCloudError('');
           setSync('All changes saved');
+          setLastSyncAt(Date.now());
         } else {
           setCloudError(result.error || 'Could not reach the shared database.');
           setSync('Could not save');
@@ -1607,6 +1694,7 @@ function App() {
           ['Events', CalendarRange],
           ['Schedule', CalendarDays],
           ['Attendance', ListChecks],
+          ['Reschedule', RotateCcw],
           ['Issues', AlertTriangle],
         ],
       ],
@@ -2299,6 +2387,31 @@ function App() {
     return res;
   }
 
+  function handleUpdateCoverup(payload) {
+    if (!guardPerm('attendance', 'reschedule coverup classes')) return { ok: false };
+    const res = updateCoverupClass(data, payload.coverupId, payload);
+    if (!res.ok) {
+      setToast(res.error);
+      return res;
+    }
+    setData(res.data);
+    setToast(`Coverup class moved to ${prettyDate(payload.date)} with ${payload.teacher}`);
+    return res;
+  }
+
+  function handleCancelCoverup(coverup, reason) {
+    if (!guardPerm('attendance', 'cancel coverup classes')) return { ok: false };
+    if (!coverup) return { ok: false, error: 'No coverup class selected.' };
+    const res = cancelCoverupClass(data, coverup.id, reason);
+    if (!res.ok) {
+      setToast(res.error);
+      return res;
+    }
+    setData(res.data);
+    setToast(`Coverup class cancelled for ${coverup.name || 'student'} — the missed class is back in Needs Coverup`);
+    return res;
+  }
+
   const calendarStudent = useMemo(() => {
     if (!calendarModal) return null;
     const live = findStudentFor(
@@ -2529,6 +2642,56 @@ function App() {
     return { ok: !failed.length, sent, failed };
   }
 
+  // WhatsApp helpers for fee reminders / bulk broadcast / daily summary.
+  // Sending requires the messaging permission (same gate as Zoom links).
+  async function sendWhatsAppToRows(rows, buildMessage, { onDone } = {}) {
+    if (!guardPerm('messaging', 'send WhatsApp messages')) return { ok: false, sent: 0, failed: [] };
+    const seen = new Set();
+    const targets = [];
+    for (const r of rows || []) {
+      const number = String(r.whatsapp || r.contact || r.phone || '').replace(/\D/g, '');
+      if (number.length < 7 || seen.has(number)) continue;
+      seen.add(number);
+      targets.push({ name: r.name || 'Reader', number: r.whatsapp || r.contact || r.phone });
+    }
+    if (!targets.length) {
+      setToast('No WhatsApp numbers found in the selected records.');
+      return { ok: false, sent: 0, failed: [] };
+    }
+    setToast(`Sending ${targets.length} WhatsApp message(s)…`, { kind: 'info' });
+    let sent = 0;
+    const failed = [];
+    for (const t of targets) {
+      try {
+        await sendWhatsAppMessage(t.number, buildMessage(t));
+        sent += 1;
+      } catch (err) {
+        failed.push(`${t.name}: ${err?.message || 'send failed'}`);
+      }
+    }
+    if (sent && !failed.length) setToast(`WhatsApp sent to ${sent} recipient(s)`);
+    else if (sent) setToast(`Sent ${sent} of ${targets.length}. Failed: ${failed.join('; ')}`);
+    else setToast(`Could not send WhatsApp messages. ${failed.join('; ')}`);
+    onDone?.();
+    return { ok: !failed.length, sent, failed };
+  }
+
+  async function copyDailyWhatsAppSummary(adminNumber = '') {
+    const text = buildDailyWhatsAppSummary(dataRef.current, todayISO());
+    const ok = await copyToClipboard(text);
+    if (adminNumber && String(adminNumber).replace(/\D/g, '').length >= 7) {
+      try {
+        await sendWhatsAppMessage(adminNumber, text);
+        setToast('Daily summary sent on WhatsApp');
+        return true;
+      } catch {
+        // fall through to copy result
+      }
+    }
+    setToast(ok ? 'Daily summary copied — paste it in WhatsApp' : 'Could not copy the daily summary');
+    return ok;
+  }
+
   async function handleSyncZoomMeeting(meeting) {
     if (!guardEdit()) return { ok: false };
     if (!meeting?.zoomId) {
@@ -2660,11 +2823,36 @@ function App() {
     if (fileRef.current) fileRef.current.value = '';
   }
 
-  function exportRows(table, rowsToExport) {
-    const ws = XLSX.utils.json_to_sheet(rowsToExport);
+  function exportRows(table, rowsToExport, format = 'xlsx') {
+    const rows = Array.isArray(rowsToExport) ? rowsToExport : [];
+    const base = `SYB-${table}-${todayISO()}`;
+    if (format === 'csv') {
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const csv = XLSX.utils.sheet_to_csv(ws);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${base}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setToast(`Exported ${rows.length} rows (CSV)`);
+      return;
+    }
+    if (format === 'pdf') {
+      const items = rows.slice(0, 200).map((r) => ({
+        time: r.date || r.weekday || '',
+        name: r.name || r.title || r.studentName || r.person || r.id || '',
+        detail: [r.course, r.teacher, r.status, r.payment].filter(Boolean).join(' · '),
+        status: r.status || r.payment || '',
+      }));
+      printScheduleSheet(`${TABLES[table].title} list`, `${rows.length} record(s) · ${todayISO()}`, items);
+      setToast('Print view opened — choose “Save as PDF” in the print dialog');
+      return;
+    }
+    const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, TABLES[table].title.slice(0, 31));
-    XLSX.writeFile(wb, `SYB-${table}-${todayISO()}.xlsx`);
+    XLSX.writeFile(wb, `${base}.xlsx`);
   }
 
   function exportPayoutReport(rowsToExport, periodLabel) {
@@ -2687,6 +2875,27 @@ function App() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Teacher Payouts');
     XLSX.writeFile(wb, `SYB-teacher-payouts-${periodLabel}.xlsx`);
+  }
+
+  function exportRescheduleTrackRecord(historyRows) {
+    const sheetRows = (historyRows || []).map((h) => ({
+      Student: h.student?.name || '',
+      'Missed Class Date': h.makeupForDate || '',
+      'Missed Reason': h.missedSession?.studentMark || (h.missedSession ? 'Not conducted' : 'Missed class not found'),
+      'Coverup Date': h.session?.date || '',
+      'Coverup Time (PKT)': h.session?.time || '',
+      'Coverup Teacher': h.session?.teacher || '',
+      Status: h.status || '',
+      Notes: h.session?.notes || '',
+    }));
+    if (!sheetRows.length) {
+      setToast('No coverup activity to export yet.');
+      return;
+    }
+    const ws = XLSX.utils.json_to_sheet(sheetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Reschedule Record');
+    XLSX.writeFile(wb, `SYB-reschedule-record-${todayISO()}.xlsx`);
   }
 
   // --- Staff Directory, Account Creation & Role Management ---
@@ -4386,9 +4595,24 @@ function App() {
             <div className="min-w-0 flex-1">
               <b className="block break-words text-[11px] font-semibold text-ink">{sync}</b>
               <span className="block break-words text-[10px] text-muted">
-                {sync === 'All changes saved' ? 'Connected online' : 'Saved on this device'}
+                {pendingSaves > 0
+                  ? `${pendingSaves} change(s) saving…`
+                  : sync === 'All changes saved'
+                    ? lastSyncAt
+                      ? `Connected online · synced ${new Date(lastSyncAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}`
+                      : 'Connected online'
+                    : 'Saved on this device'}
               </span>
             </div>
+            <button
+              type="button"
+              title="Recent changes (undo history)"
+              aria-label="Recent changes (undo history)"
+              onClick={() => setHistoryOpen(true)}
+              className="grid size-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-mint hover:text-brand"
+            >
+              <History size={14} />
+            </button>
           </div>
 
           <div className="flex items-center gap-2.5 border-t border-line px-1 pt-2.5">
@@ -4628,7 +4852,7 @@ function App() {
               className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-2xl sm:max-h-[min(540px,calc(100dvh-5rem))]"
               onMouseDown={(e) => e.stopPropagation()}
             >
-              <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3">
+              <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3 align-middle">
                 <Search size={17} className="text-muted" />
                 <input
                   autoFocus
@@ -4710,6 +4934,16 @@ function App() {
               ever see the login screen, never the app shell. */}
 
           <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-line bg-white">
+                <div className="flex items-center gap-2 px-4 pt-4 text-xs text-muted">
+                  <LoaderCircle className="animate-spin text-brand" size={16} /> Loading page…
+                </div>
+                <TableSkeleton rows={6} cols={4} />
+              </div>
+            }
+          >
           <SyncStatusBanner
             backendAvailable={Boolean(backend)}
             authReady={authState.ready}
@@ -4744,6 +4978,8 @@ function App() {
               onOpenStudentCalendar={handleOpenStudentCalendar}
               onOpenQuickView={handleOpenQuickView}
               onToggleTaskStatus={handleToggleTaskStatus}
+              member={member}
+              onDailyWhatsAppSummary={() => copyDailyWhatsAppSummary()}
             />
           )}
 
@@ -4810,6 +5046,19 @@ function App() {
               onOpenQuickView={handleOpenQuickView}
               setModal={setModal}
               askPrompt={askPrompt}
+            />
+          )}
+
+          {page === 'Reschedule' && (
+            <ReschedulePage
+              data={data}
+              go={go}
+              askPrompt={askPrompt}
+              onOpenQuickView={handleOpenQuickView}
+              onScheduleCoverup={handleScheduleCoverup}
+              onUpdateCoverup={handleUpdateCoverup}
+              onCancelCoverup={handleCancelCoverup}
+              onExportTrackRecord={exportRescheduleTrackRecord}
             />
           )}
 
@@ -4905,6 +5154,7 @@ function App() {
               onOpenQuickView={handleOpenQuickView}
               onNotify={setToast}
               askPrompt={askPrompt}
+              onSendWhatsApp={sendWhatsAppToRows}
             />
           )}
 
@@ -4940,6 +5190,7 @@ function App() {
               onDemoDateFilterChange={handleDemoDateFilterChange}
               readOnly={isSignedOutDemoView}
               onNotify={setToast}
+              onSendWhatsApp={sendWhatsAppToRows}
             />
           )}
 
@@ -4964,6 +5215,11 @@ function App() {
               store={store}
               authState={authState}
               syncStatus={sync}
+              lastSyncAt={lastSyncAt}
+              pendingSaves={pendingSaves}
+              uiPrefs={uiPrefs}
+              setUiPrefs={setUiPrefs}
+              onDailyWhatsAppSummary={(num) => copyDailyWhatsAppSummary(num)}
               fileRef={fileRef}
               go={go}
               onReloadSeed={() => {
@@ -4987,6 +5243,7 @@ function App() {
               onEnterLogin={enterLogin}
             />
           )}
+          </Suspense>
           </ErrorBoundary>
         </div>
       </main>
@@ -5202,6 +5459,53 @@ function App() {
           dismissToast(t.id);
         }}
       />
+
+      {historyOpen && (
+        <ModalShell
+          eyebrow="RECENT CHANGES"
+          title="Recent changes"
+          sub="Har undoable change yahan save rehta hai — kisi par bhi Undo dabakar wapas laya ja sakta hai. Ye list sirf is session ke liye hai."
+          onClose={() => setHistoryOpen(false)}
+          footer={
+            <Button variant="primary" onClick={() => setHistoryOpen(false)}>
+              Done
+            </Button>
+          }
+        >
+          {undoHistory.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted">Abhi koi change undo history mein nahi hai.</p>
+          ) : (
+            <div className="space-y-2">
+              {undoHistory.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-pale/60 px-3 py-2.5 text-xs"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words font-semibold text-ink">{entry.label}</span>
+                    <span className="text-[11px] text-muted">
+                      {new Date(entry.at).toLocaleString('en-PK', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}
+                    </span>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      restoreUndoEntry(entry);
+                      setHistoryOpen(false);
+                    }}
+                  >
+                    Undo
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </ModalShell>
+      )}
+      {/* Print-only sheet (fee receipt / payout slip / schedule). Hidden on
+          screen; style.css @media print shows only this node. */}
+      <div id="syb-print-sheet" aria-hidden="true" />
       </div>
     </PermissionsProvider>
   );

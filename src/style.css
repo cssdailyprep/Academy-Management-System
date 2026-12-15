@@ -17,6 +17,11 @@
 
 @layer base {
   html { overflow-x: clip; }
+  /* Display density + font size preferences (Settings). UI-only: set on
+     <html> by main.jsx from syb_ui_prefs. Compact tightens vertical rhythm
+     via the density-compact class hooks below; font size scales the root. */
+  html[data-font-size="sm"] { font-size: 14px; }
+  html[data-font-size="lg"] { font-size: 18px; }
   body { @apply bg-pale text-ink antialiased; overflow-x: clip; }
   img, video, svg { max-width: 100%; }
   button { cursor: pointer; color: inherit; }
@@ -27,4 +32,16 @@
      table past its card and `overflow-hidden` hides the tail. Keep every
      cell's box inside its column and let text wrap instead. */
   td, th { min-width: 0; overflow-wrap: anywhere; }
+}
+
+/* Print: only the generated sheet (fee receipt / payout slip / schedule)
+   prints; the whole app shell is hidden. The sheet itself is injected by
+   src/lib/printDocs.js into #syb-print-sheet. */
+@media print {
+  body > #root { display: none !important; }
+  #syb-print-sheet { display: block !important; }
+  @page { margin: 14mm; }
+}
+@media screen {
+  #syb-print-sheet { display: none; }
 }

@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Pencil,
+  Printer,
   Search,
   ShieldCheck,
   Sparkles,
@@ -16,6 +17,7 @@ import {
 import { normalize, prettyDate, todayISO } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
 import { getTeacherPayoutReport, sessionStudentName } from '../lib/syncEngine.js';
+import { printPayoutSlip } from '../lib/printDocs.js';
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, StatCard, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
 
@@ -262,6 +264,17 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               <ArrowDownToLine size={14} /> Export Payout Sheet
             </Button>
             <Button
+              variant="secondary"
+              disabled={filteredRows.length === 0}
+              onClick={() => {
+                if (filteredRows.length === 1) printPayoutSlip(filteredRows[0], { periodLabel });
+                else printPayoutSlip(filteredRows[0], { periodLabel: `${periodLabel} · pehli slip (${filteredRows.length} teachers list mein hain)` });
+              }}
+              title="Print payout slip (pehle filtered teacher ki; ek teacher chunein to usi ki slip)"
+            >
+              <Printer size={14} /> Print Slip
+            </Button>
+            <Button
               variant="soft"
               onClick={() =>
                 askPrompt(
@@ -322,7 +335,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
 
       <Card className="overflow-hidden">
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 align-middle">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-line bg-pale p-0.5">
               <button
@@ -392,8 +405,8 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
           />
         ) : (
           <>
-            {/* Mobile Cards */}
-            <div className="divide-y divide-line md:hidden">
+            {/* Phone / tablet cards (below lg) */}
+            <div className="divide-y divide-line xl:hidden">
               {filteredRows.map((row) => {
                 const isOpen = expandedId === row.id;
                 return (
@@ -451,18 +464,27 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               })}
             </div>
 
-            {/* Desktop Table */}
-            <div className="hidden overflow-hidden md:block">
+            {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+            <div className="hidden overflow-hidden xl:block">
               <table className="w-full table-fixed border-collapse text-left text-xs">
+                <colgroup>
+                  <col className="w-[20%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[15%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[17%]" />
+                </colgroup>
                 <thead>
                   <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                    <SortableTh label="Teacher" sortKey="name" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
-                    <th className="px-4 py-3">Status</th>
-                    <SortableTh label="Conducted (Payable)" sortKey="payableClasses" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
-                    <SortableTh label="Not Conducted" sortKey="notConductedMarked" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
-                    <SortableTh label="Demos (Unpaid)" sortKey="demosConducted" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
-                    <SortableTh label="Punctuality (Attendance)" sortKey="punctualityRate" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3" />
-                    <th className="px-4 py-3 text-right">Breakdown</th>
+                    <SortableTh label="Teacher" sortKey="name" sort={sort} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                    <th className="px-4 py-3 align-middle">Status</th>
+                    <SortableTh label="Conducted (Payable)" sortKey="payableClasses" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                    <SortableTh label="Not Conducted" sortKey="notConductedMarked" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                    <SortableTh label="Demos (Unpaid)" sortKey="demosConducted" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                    <SortableTh label="Punctuality (Attendance)" sortKey="punctualityRate" defaultDir="desc" sort={sort} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                    <th className="px-4 py-3 text-right align-middle">Breakdown</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -471,7 +493,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                     return (
                       <React.Fragment key={row.id}>
                         <tr className="hover:bg-pale/50">
-                          <td className="max-w-0 px-4 py-3">
+                          <td className="max-w-0 px-4 py-3 align-middle">
                             {go ? (
                               <span className="block min-w-0 break-words font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
                                 <EntityHover kind="teacher" name={row.name} teacherId={row.teacherObj?.id || row.id} data={data} onOpen={onOpenQuickView || (() => openTeacher(row))}>
@@ -488,10 +510,10 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                               <div className="break-all text-[10px] text-muted">{row.teacherObj.id}</div>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <Badge status={row.status}>{row.status}</Badge>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-x-2">
                               <b className="font-display text-base font-bold text-brand">
                                 {row.payableClasses}
@@ -501,7 +523,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                               </span>
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <b className="font-semibold text-ink">{row.notConductedMarked}</b>
                             {row.teacherPresentButNotConducted > 0 && (
                               <div className="break-words text-[10px] text-gold">
@@ -509,7 +531,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-x-2">
                               <b className="font-semibold text-ink">{row.demosConducted}</b>
                               {row.demosScheduled > 0 && (
@@ -519,7 +541,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-2">
                               <Badge
                                 status={
@@ -537,7 +559,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                               </span>
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3 text-right align-middle">
                             <Button
                               size="sm"
                               variant="secondary"

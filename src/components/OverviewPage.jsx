@@ -13,6 +13,8 @@ import {
   Clock3,
   GraduationCap,
   ListChecks,
+  MessageCircle,
+  Printer,
   PhoneCall,
   Plus,
   Sparkles,
@@ -30,6 +32,7 @@ import {
   getPendingAttendance,
   getScheduleConflicts,
 } from '../lib/syncEngine.js';
+import { printScheduleSheet } from '../lib/printDocs.js';
 import { Badge, Button, Card, CardHeader, EmptyState, SortControl, StatCard, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
@@ -84,6 +87,8 @@ export function OverviewPage({
   onOpenStudentCalendar,
   onOpenQuickView,
   onToggleTaskStatus,
+  member,
+  onDailyWhatsAppSummary,
 }) {
   const { canEdit, can } = usePermissions();
   const canAttendance = can ? can('attendance') : canEdit;
@@ -229,6 +234,24 @@ export function OverviewPage({
           <Button variant="soft" onClick={() => askPrompt("Give me today's full academy briefing including urgent tasks and upcoming events")}>
             <Sparkles size={15} /> Daily Summary
           </Button>
+          {onDailyWhatsAppSummary && (can ? can('messaging') : canEdit) && (
+            <Button variant="secondary" onClick={() => onDailyWhatsAppSummary()}>
+              <MessageCircle size={15} /> WhatsApp Summary
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            onClick={() =>
+              printScheduleSheet("Today's Schedule", `${dateLabel} · SYB Hedayat Academy Desk`, agendaToday.slice(0, 60).map((s) => ({
+                time: s.time || '',
+                name: s.agendaType === 'Class' ? s.name || s.studentName || s.student || 'Student' : s.name || s.title || '',
+                detail: [s.agendaType, s.teacher || s.location || '', s.course || ''].filter(Boolean).join(' · '),
+                status: s.agendaType === 'Class' ? (s.studentMark || 'Pending') : s.status || '',
+              })))
+            }
+          >
+            <Printer size={15} /> Print Today
+          </Button>
           {(can ? can('messaging') : canEdit) && (
             <>
               <Button
@@ -314,6 +337,139 @@ export function OverviewPage({
           onClick={() => go('Attendance')}
         />
       </div>
+
+      {/* Insights: fee collection, demo funnel, this-week load (finance only for money) */}
+      {(() => {
+        const paidFees = enrolledStudents
+          .filter((s) => s.payment === 'Paid')
+          .reduce((sum, s) => sum + (Number(String(s.fee || s.paymentAmount || '').replace(/[^0-9.]/g, '')) || 0), 0);
+        const feePendingCount = enrolledStudents.filter(
+          (s) => s.payment && !['Paid', 'Free'].includes(s.payment)
+        ).length;
+        const demoEnrolled = (data.demos || []).filter(
+          (d) => d.enrollment === 'Enrolled' || d.status === 'Done'
+        ).length;
+        const funnelPct = totalDemos ? Math.round((demoEnrolled / totalDemos) * 100) : 0;
+        const weekDays = Array.from({ length: 7 }, (_, i) => {
+          const d = shiftDate(today, i - ((new Date(`${today}T12:00:00`).getDay() + 6) % 7));
+          const n = getDaySessions(d, data).length;
+          return { d, n, demo: (data.demos || []).filter((x) => x.date === d && x.status !== 'Cancelled').length };
+        });
+        const maxWeek = Math.max(1, ...weekDays.map((w) => w.n + w.demo));
+        const spark = (vals) => {
+          const max = Math.max(1, ...vals);
+          const pts = vals
+            .map((v, i) => `${(i * 100) / Math.max(1, vals.length - 1)},${28 - (v / max) * 24}`)
+            .join(' ');
+          return (
+            <svg viewBox="0 0 100 30" className="h-7 w-full" preserveAspectRatio="none" aria-hidden="true">
+              <polyline points={pts} fill="none" stroke="#174d3f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          );
+        };
+        return (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {canFinance && (
+              <Card className="p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Fees collected (on file)</span>
+                  <Badge status="Present">PKR {paidFees.toLocaleString('en-PK')}</Badge>
+                </div>
+                <p className="mt-2 break-words text-xs leading-relaxed text-muted">
+                  {paidStudentsCount} students Paid hain · {feePendingCount} enrolled students ki fee pending hai.
+                  Ye rakam records mein saved fee values se hai.
+                </p>
+              </Card>
+            )}
+            <Card className="p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Demo → Enrollment</span>
+                <Badge status="Pending">{funnelPct}%</Badge>
+              </div>
+              <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-pale">
+                <div className="h-full rounded-full bg-gold transition-all duration-500" style={{ width: `${funnelPct}%` }} />
+              </div>
+              <p className="mt-2 break-words text-xs leading-relaxed text-muted">
+                {demoEnrolled} demos enrollment/Done tak gaye · kul {totalDemos} demos · leads: {convertedLeads}/{totalLeads} converted.
+              </p>
+            </Card>
+            <Card className="p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted">This week load</span>
+                <Badge status="Neutral">{weekDays.reduce((a, w) => a + w.n + w.demo, 0)} sessions</Badge>
+              </div>
+              <div className="mt-1">{spark(weekDays.map((w) => w.n + w.demo))}</div>
+              <p className="mt-1 break-words text-[11px] leading-relaxed text-muted">
+                {weekDays.map((w) => `${new Date(`${w.d}T12:00:00`).toLocaleDateString('en', { weekday: 'short' })} ${w.n + w.demo}`).join(' · ')}
+              </p>
+            </Card>
+          </div>
+        );
+      })()}
+
+      {/* Teacher self-view: apni aaj ki classes sirf (Teacher role / teacher login).
+          Teacher match user display name / email local-part se hota hai. */}
+      {member?.role === 'Teacher' && (() => {
+        const myName = String(member?.name || userName || '').trim().toLowerCase();
+        const emailLocal = String(member?.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim().toLowerCase();
+        const mine = agendaToday.filter(
+          (s) =>
+            s.agendaType === 'Class' &&
+            (String(s.teacher || '').trim().toLowerCase() === myName ||
+              (emailLocal && String(s.teacher || '').trim().toLowerCase().includes(emailLocal)) ||
+              (myName && String(s.teacher || '').trim().toLowerCase().includes(myName.split(' ')[0])))
+        );
+        return (
+        <Card className="p-4">
+          <CardHeader title="My Classes Today" sub="Sirf aapki aaj ki classes — attendance yahan se mark karein ya Attendance kholein." />
+          <div className="mt-3 space-y-2">
+            {mine.length === 0 ? (
+              <p className="text-xs text-muted">Aapke naam par aaj koi class scheduled nahi mili. Agar naam match na ho raha ho to Attendance se tamam classes dekhein.</p>
+            ) : (
+              mine
+                .slice(0, 20)
+                .map((s) => (
+                  <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-white px-3 py-2 text-xs">
+                    <span className="min-w-0 flex-1 break-words font-semibold text-ink">
+                      {s.name || s.studentName || s.student || 'Student'}
+                      <span className="ml-2 font-normal text-muted">{s.time || ''} PKT · {s.course || ''}</span>
+                    </span>
+                    <Badge status={s.studentMark || s.teacherMark ? 'Present' : 'Pending'}>
+                      {s.studentMark && s.teacherMark ? 'Marked' : 'Pending mark'}
+                    </Badge>
+                    {canAttendance && onQuickMark && (
+                      <span className="flex gap-1">
+                        {['Present', 'Absent', 'Excused'].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            aria-label={`Mark student ${v}`}
+                            onClick={() => onQuickMark(s, 'studentMark', v)}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-bold transition ${
+                              s.studentMark === v
+                                ? v === 'Present'
+                                  ? 'border-brand/50 bg-mint text-brand'
+                                  : v === 'Absent'
+                                    ? 'border-danger/50 bg-danger/10 text-danger'
+                                    : 'border-gold/50 bg-[#fdf4e4] text-gold'
+                                : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                            }`}
+                          >
+                            {v[0]}
+                          </button>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                ))
+            )}
+            <Button size="sm" variant="soft" onClick={() => go('Attendance')}>
+              Open Attendance <ArrowRight size={13} />
+            </Button>
+          </div>
+        </Card>
+        );
+      })()}
 
       {/* Main Workspace Grid: Today's Unified Timeline + Priority Tasks */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.35fr_1fr]">

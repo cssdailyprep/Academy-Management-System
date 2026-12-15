@@ -1,0 +1,113 @@
+// Printable documents (fee receipt, payout slip, daily schedule) rendered
+// into a hidden print-only area and printed via window.print(). Styling uses
+// inline styles only inside the print sheet so it works with Tailwind v4
+// (no custom CSS file rules are added; the @media print block in style.css
+// only hides the app shell). All values come from existing records.
+
+const esc = (v) =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const row = (label, value) =>
+  value
+    ? `<tr><td style="padding:4px 8px;color:#666;width:38%">${esc(label)}</td><td style="padding:4px 8px;font-weight:600">${esc(value)}</td></tr>`
+    : '';
+
+function sheet(title, subtitle, rowsHtml, extraHtml = '') {
+  return `
+  <div style="font-family:'DM Sans',Arial,sans-serif;color:#1c2723;max-width:640px;margin:0 auto;padding:8px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #174d3f;padding-bottom:10px;margin-bottom:12px">
+      <div>
+        <div style="font-size:11px;letter-spacing:1.5px;color:#89938f;font-weight:700">SYB HEDAYAT ACADEMY DESK</div>
+        <h1 style="font-size:20px;margin:2px 0 0">${esc(title)}</h1>
+        <div style="font-size:12px;color:#666">${esc(subtitle)}</div>
+      </div>
+      <img src="/Hedayat-favicon.png" alt="" style="width:44px;height:44px;border-radius:10px" />
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">${rowsHtml}</table>
+    ${extraHtml}
+    <p style="margin-top:18px;font-size:11px;color:#89938f">Generated from SYB Hedayat Academy Desk · ${esc(new Date().toLocaleString('en-PK'))}</p>
+  </div>`;
+}
+
+function printHtml(title, html) {
+  const host = document.getElementById('syb-print-sheet');
+  if (!host) return;
+  host.innerHTML = html;
+  document.title = title;
+  window.print();
+}
+
+export function printFeeReceipt(student, { dateLabel = '' } = {}) {
+  const fee = student?.fee || student?.paymentAmount || '';
+  const rows = [
+    row('Student', student?.name),
+    row('Course', student?.course),
+    row('Plan', student?.plan),
+    row('Fee (PKR / month)', fee),
+    row('Payment status', student?.payment),
+    row('Payment date', student?.paymentDate),
+    row('Teacher', student?.teacher),
+    row('Class days', student?.days),
+    row('Class time', student?.time),
+    row('WhatsApp', student?.whatsapp || student?.phone || student?.contact),
+  ].join('');
+  printHtml(
+    `Fee receipt — ${student?.name || 'Student'}`,
+    sheet('Fee Receipt', dateLabel || 'Fee details on file', rows, `
+      <div style="margin-top:14px;border:1px solid #e8edeb;border-radius:8px;padding:10px 12px;font-size:12px;color:#555">
+        Ye receipt SYB Hedayat Academy Desk se generate hui hai. Fee confirm hone par status
+        <b>Paid</b> hona chahiye. Sawal ho to academy office se rabta karein.
+      </div>`)
+  );
+}
+
+export function printPayoutSlip(reportRow, { periodLabel = '' } = {}) {
+  const r = reportRow || {};
+  const rows = [
+    row('Teacher', r.name),
+    row('Conducted classes (payable)', r.payableClasses),
+    row('Regular conducted', r.conductedRegular),
+    row('Coverup conducted', r.conductedCoverup),
+    row('Not conducted (unpaid)', r.notConductedMarked),
+    row('Teacher present only (unpaid)', r.teacherPresentButNotConducted),
+    row('Demos taken (unpaid)', r.demosConducted),
+    row('Upcoming demos', r.demosScheduled),
+    row('Teacher present', r.teacherPresent),
+    row('Teacher absent', r.teacherAbsent),
+    row('Teacher excused', r.teacherExcused),
+    row('Punctuality', r.punctualityRate != null ? `${r.punctualityRate}%` : ''),
+  ].join('');
+  printHtml(
+    `Payout slip — ${r.name || 'Teacher'}`,
+    sheet('Teacher Payout Slip', periodLabel || 'Conducted classes only are payable', rows, `
+      <div style="margin-top:14px;border:1px solid #e8edeb;border-radius:8px;padding:10px 12px;font-size:12px;color:#555">
+        Sirf conducted regular aur coverup classes payable hain. Demos unpaid hain;
+        teacher attendance alone payable nahi hoti.
+      </div>`)
+  );
+}
+
+export function printScheduleSheet(title, subtitle, items = []) {
+  const body = (items || [])
+    .map(
+      (it) =>
+        `<tr>
+          <td style="padding:5px 8px;border-bottom:1px solid #eef2f0;white-space:nowrap">${esc(it.time || '—')}</td>
+          <td style="padding:5px 8px;border-bottom:1px solid #eef2f0;font-weight:600">${esc(it.name || '')}</td>
+          <td style="padding:5px 8px;border-bottom:1px solid #eef2f0">${esc(it.detail || '')}</td>
+          <td style="padding:5px 8px;border-bottom:1px solid #eef2f0">${esc(it.status || '')}</td>
+        </tr>`
+    )
+    .join('');
+  const rows = `<tr>
+      <th align="left" style="padding:6px 8px;border-bottom:2px solid #174d3f">Time</th>
+      <th align="left" style="padding:6px 8px;border-bottom:2px solid #174d3f">Name</th>
+      <th align="left" style="padding:6px 8px;border-bottom:2px solid #174d3f">Detail</th>
+      <th align="left" style="padding:6px 8px;border-bottom:2px solid #174d3f">Status</th>
+    </tr>${body || '<tr><td colspan="4" style="padding:10px 8px;color:#888">No items found.</td></tr>'}`;
+  printHtml(title, sheet(title, subtitle, rows));
+}

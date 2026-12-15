@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  Cloud,
   Download,
   FileUp,
   LoaderCircle,
+  MessageCircle,
+  MonitorSmartphone,
   RefreshCw,
   Shield,
   Sparkles,
@@ -17,10 +20,20 @@ import { usePermissions } from '../lib/permissions.js';
 
 export function SettingsPage({
   data,
+  store,
+  authState,
+  syncStatus,
+  lastSyncAt,
+  pendingSaves,
+  uiPrefs,
+  setUiPrefs,
+  onDailyWhatsAppSummary,
   fileRef,
   go,
   onReloadSeed,
   onRestoreBackup,
+  onSignOut,
+  onEnterLogin,
 }) {
   const { canEdit, canManageStaff, can, member } = usePermissions();
   const canManageBackups = can ? can('manageBackups') : canEdit;
@@ -302,6 +315,129 @@ export function SettingsPage({
             <Button size="sm" variant="primary" onClick={() => go('Zoom Meetings')}>
               <Video size={14} /> Open Zoom Meetings
             </Button>
+          </div>
+        </Card>
+
+        {/* Display Preferences (UI-only, saved on this device) */}
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mint text-brand">
+              <MonitorSmartphone size={19} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-sm font-bold text-ink">Display</h2>
+              <p className="mt-1 text-xs text-muted">
+                Sirf is device ke liye — records ya team par koi asar nahi. Dark mode abhi nahi hai;
+                ye sirf spacing aur text size badalta hai.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 space-y-3">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Density</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {[
+                  ['comfortable', 'Comfortable'],
+                  ['compact', 'Compact (zyada rows)'],
+                ].map(([value, label]) => {
+                  const active = (uiPrefs?.density || 'comfortable') === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setUiPrefs?.((p) => ({ ...p, density: value }))}
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                        active ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-muted">Text size</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {[
+                  ['sm', 'Small'],
+                  ['md', 'Medium'],
+                  ['lg', 'Large'],
+                ].map(([value, label]) => {
+                  const active = (uiPrefs?.fontSize || 'md') === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setUiPrefs?.((p) => ({ ...p, fontSize: value }))}
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                        active ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {(uiPrefs?.density === 'compact' || uiPrefs?.fontSize !== 'md') && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setUiPrefs?.({ density: 'comfortable', fontSize: 'md' })}
+              >
+                Reset display
+              </Button>
+            )}
+          </div>
+        </Card>
+
+        {/* Sync Detail + Daily WhatsApp Summary */}
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#edf2f2] text-brand-2">
+              <Cloud size={19} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-sm font-bold text-ink">Sync &amp; Daily Summary</h2>
+              <p className="mt-1 text-xs text-muted">
+                Database hi asal copy hai. Har change yahan se guzarta hai aur fail ho to wapas roll
+                back ho jata hai.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-pale px-3.5 py-2.5">
+              <span className="font-semibold text-ink">Status</span>
+              <Badge status={syncStatus === 'All changes saved' ? 'Active' : syncStatus === 'Could not save' ? 'Inactive' : 'Pending'}>
+                {syncStatus || '—'}
+              </Badge>
+            </div>
+            <div className="rounded-xl border border-line bg-pale px-3.5 py-2.5 text-muted">
+              {pendingSaves > 0
+                ? `${pendingSaves} change(s) saving hain…`
+                : lastSyncAt
+                  ? `Last synced: ${new Date(lastSyncAt).toLocaleString('en-PK', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`
+                  : 'Abhi tak is session mein sync nahi hua'}
+              {authState?.user?.email ? (
+                <span className="mt-1 block break-all">Signed in as {authState.user.email}</span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Button size="sm" variant="primary" onClick={() => onDailyWhatsAppSummary?.()}>
+                <MessageCircle size={14} /> Copy Daily Summary
+              </Button>
+              <Button size="sm" variant="secondary" disabled={!canEdit} onClick={() => onDailyWhatsAppSummary?.(member?.whatsapp || '')}>
+                <MessageCircle size={14} /> Send to My WhatsApp
+              </Button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted">
+              Daily summary mein aaj ke demos, classes, pending attendance, overdue tasks aur fee
+              pending students shamil hote hain. Automatic subah-bhejna abhi scheduler se nahi juda —
+              ye button roz ek click par tayyar text deta hai.
+            </p>
           </div>
         </Card>
       </div>

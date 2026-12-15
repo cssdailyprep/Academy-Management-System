@@ -457,15 +457,15 @@ export function SortableTh({
   const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
 
   return (
-    <th aria-sort={ariaSort} className={`min-w-0 ${className}`}>
+    <th aria-sort={ariaSort} className={`min-w-0 align-middle ${className}`}>
       <button
         type="button"
         onClick={() => onSort?.(sortKey, defaultDir)}
-        className={`group inline-flex max-w-full flex-wrap items-center gap-1 text-left normal-case tracking-normal transition hover:text-brand ${
+        className={`group inline-flex max-w-full items-center gap-1 text-left normal-case tracking-normal transition hover:text-brand ${
           active ? 'text-brand' : ''
         } ${align === 'right' ? 'justify-end' : ''}`}
       >
-        <span className="min-w-0 break-words">{label}</span>
+        <span className="min-w-0 break-words font-bold">{label}</span>
         {active ? (
           sort.dir === 'asc' ? (
             <ArrowUp size={12} className="shrink-0 text-brand" />

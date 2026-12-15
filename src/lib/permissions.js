@@ -164,6 +164,8 @@ export const AI_ACTION_PERMISSION_MAP = {
   approve_slot: 'attendance',
   bulk_mark_attendance: 'attendance',
   schedule_coverup_class: 'attendance',
+  reschedule_coverup_class: 'attendance',
+  cancel_coverup_class: 'attendance',
   add_record: '__table',
   update_record: '__table',
   bulk_update_records: '__table',

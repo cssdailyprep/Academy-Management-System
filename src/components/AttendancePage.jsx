@@ -376,7 +376,7 @@ export function AttendancePage({
 
       <Card className="overflow-hidden">
         {/* Controls Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 align-middle">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex flex-wrap rounded-lg border border-line bg-pale p-0.5">
               {[
@@ -564,7 +564,7 @@ export function AttendancePage({
               ))}
             </div>
             {stats.total > 0 && (
-              <div className="border-b border-line px-4 py-3">
+              <div className="border-b border-line px-4 py-3 align-middle">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-ink">
                     {stats.pending === 0
@@ -614,8 +614,8 @@ export function AttendancePage({
               />
             ) : (
               <>
-                {/* Mobile Cards */}
-                <div className="divide-y divide-line md:hidden">
+                {/* Phone / tablet cards (below lg) */}
+                <div className="divide-y divide-line xl:hidden">
                   {dayRows.map((r) => (
                     <div key={r.id} id={`attendance-row-${r.id}`} className="scroll-mt-24 space-y-3 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -705,19 +705,29 @@ export function AttendancePage({
                   ))}
                 </div>
 
-                {/* Desktop Table */}
-                <div className="hidden overflow-hidden md:block">
+                {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+                <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col className="w-[10%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[12%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[13%]" />
+                      <col className="w-[11%]" />
+                      <col className="w-[20%]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                        <SortableTh label="Time" sortKey="time" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Student" sortKey="student" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Student" sortKey="studentMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacherMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <th className="px-4 py-3">Conducted (Payable)</th>
-                        <SortableTh label="Confirmed" sortKey="reviewed" defaultDir="desc" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Status" sortKey="status" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3" />
+                        <SortableTh label="Time" sortKey="time" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student" sortKey="student" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student" sortKey="studentMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacherMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <th className="px-4 py-3 align-middle">Conducted (Payable)</th>
+                        <SortableTh label="Confirmed" sortKey="reviewed" defaultDir="desc" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Status" sortKey="status" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -763,13 +773,13 @@ export function AttendancePage({
                               )}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <MarkButtons row={r} field="studentMark" />
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <MarkButtons row={r} field="teacherMark" />
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             {r.type === 'Demo' ? (
                               <Badge status="Demo Class">Unpaid demo</Badge>
                             ) : onToggleConducted ? (
@@ -790,7 +800,7 @@ export function AttendancePage({
                               </Badge>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             {onToggleReviewed && (
                               <button
                                 type="button"
@@ -805,7 +815,7 @@ export function AttendancePage({
                               </button>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge status={r.template ? 'Scheduled' : stateOf(r)}>
                                 {r.template ? 'Scheduled' : stateOf(r)}
@@ -907,7 +917,7 @@ export function AttendancePage({
               />
             ) : (
               <>
-                <div className="divide-y divide-line md:hidden">
+                <div className="divide-y divide-line xl:hidden">
                   {overdue.map((r) => (
                     <div key={r.id} className="space-y-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -943,15 +953,22 @@ export function AttendancePage({
                   ))}
                 </div>
 
-                <div className="hidden overflow-hidden md:block">
+                <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
+                    <colgroup>
+                      <col className="w-[14%]" />
+                      <col className="w-[26%]" />
+                      <col className="w-[22%]" />
+                      <col className="w-[19%]" />
+                      <col className="w-[19%]" />
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                        <SortableTh label="Date" sortKey="date" defaultDir="desc" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Student" sortKey="student" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Student" sortKey="studentMark" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
-                        <SortableTh label="Teacher" sortKey="teacherMark" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3" />
+                        <SortableTh label="Date" sortKey="date" defaultDir="desc" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student" sortKey="student" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student" sortKey="studentMark" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher" sortKey="teacherMark" sort={sortsByView.Overdue} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -991,10 +1008,10 @@ export function AttendancePage({
                               )}
                             </span>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <MarkButtons row={r} field="studentMark" />
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 align-middle">
                             <MarkButtons row={r} field="teacherMark" />
                           </td>
                         </tr>
@@ -1011,7 +1028,7 @@ export function AttendancePage({
         {view === 'Coverups' && (
           <div className="space-y-5 p-4 sm:p-5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-gold/25 bg-[#fbf7ec] px-4 py-3">
+              <div className="rounded-xl border border-gold/25 bg-[#fbf7ec] px-4 py-3 align-middle">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-gold">
                   Missed Classes Needing Coverup
                 </span>
@@ -1019,7 +1036,7 @@ export function AttendancePage({
                   {coverupOverview.counts.needsCoverup}
                 </b>
               </div>
-              <div className="rounded-xl border border-brand-2/25 bg-[#edf2f2] px-4 py-3">
+              <div className="rounded-xl border border-brand-2/25 bg-[#edf2f2] px-4 py-3 align-middle">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-brand-2">
                   Scheduled Coverups
                 </span>
@@ -1027,7 +1044,7 @@ export function AttendancePage({
                   {coverupOverview.counts.scheduled}
                 </b>
               </div>
-              <div className="rounded-xl border border-brand/25 bg-mint/60 px-4 py-3">
+              <div className="rounded-xl border border-brand/25 bg-mint/60 px-4 py-3 align-middle">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
                   Completed Coverups (Payable)
                 </span>
@@ -1206,15 +1223,15 @@ export function AttendancePage({
             <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                  <SortableTh label="Student" sortKey="name" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Status" sortKey="status" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Present" sortKey="present" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Absent" sortKey="absent" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Excused" sortKey="excused" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Pending" sortKey="pending" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <th className="px-4 py-3">Coverups</th>
-                  <SortableTh label="Rate" sortKey="rate" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3" />
+                  <SortableTh label="Student" sortKey="name" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Status" sortKey="status" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Present" sortKey="present" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Absent" sortKey="absent" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Excused" sortKey="excused" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Pending" sortKey="pending" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <th className="px-4 py-3 align-middle">Coverups</th>
+                  <SortableTh label="Rate" sortKey="rate" defaultDir="desc" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -1259,7 +1276,7 @@ export function AttendancePage({
                         student.teacher || '—'
                       )}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 align-middle">
                       <Badge status={student.status}>{student.status}</Badge>
                     </td>
                     <td className="px-4 py-3 font-semibold text-brand">{summary.present}</td>
@@ -1300,15 +1317,15 @@ export function AttendancePage({
             <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
-                  <SortableTh label="Teacher" sortKey="name" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Status" sortKey="status" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Students" sortKey="students" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Weekly classes" sortKey="slots" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Conducted (Payable)" sortKey="held" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Demos (Unpaid)" sortKey="demos" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Punctuality" sortKey="punctuality" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Pending" sortKey="pending" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
-                  <SortableTh label="Today" sortKey="today" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3" />
+                  <SortableTh label="Teacher" sortKey="name" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Status" sortKey="status" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Students" sortKey="students" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Weekly classes" sortKey="slots" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Conducted (Payable)" sortKey="held" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Demos (Unpaid)" sortKey="demos" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Punctuality" sortKey="punctuality" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Pending" sortKey="pending" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                  <SortableTh label="Today" sortKey="today" defaultDir="desc" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -1325,14 +1342,14 @@ export function AttendancePage({
                         <span className="block break-words">{teacher.name}</span>
                       )}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 align-middle">
                       <Badge status={teacher.status}>{teacher.status}</Badge>
                     </td>
                     <td className="px-4 py-3 font-semibold text-ink">{summary.students.length}</td>
                     <td className="px-4 py-3 text-muted">{summary.slots.length}</td>
                     <td className="px-4 py-3 font-semibold text-brand">{summary.conductedCount}</td>
                     <td className="px-4 py-3 text-ink">{summary.demosConducted}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 align-middle">
                       {summary.punctualityRate != null ? (
                         <span className="font-semibold text-ink">
                           {summary.punctualityRate}%{' '}
