@@ -21,4 +21,10 @@
   img, video, svg { max-width: 100%; }
   button { cursor: pointer; color: inherit; }
   button:disabled { cursor: not-allowed; opacity: .45; }
+  /* Desktop records tables must never force sideways scroll or clip the
+     right columns: without an explicit column width a `table-fixed`
+     column's `max-content` (e.g. a long nowrap time/select) stretches the
+     table past its card and `overflow-hidden` hides the tail. Keep every
+     cell's box inside its column and let text wrap instead. */
+  td, th { min-width: 0; overflow-wrap: anywhere; }
 }

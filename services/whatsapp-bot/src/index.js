@@ -2,6 +2,7 @@
 import { loadConfig } from "./config.js";
 import { createBotState } from "./bot-state.js";
 import { createWhatsAppStore } from "./store.js";
+import { createAcademySync } from "./academy-sync.js";
 import { startWebServer } from "./web-server.js";
 import { startWhatsAppBot } from "./whatsapp-bot.js";
 
@@ -9,6 +10,12 @@ async function main() {
   const config = loadConfig();
   const botState = createBotState();
   const store = createWhatsAppStore(console);
+  const academySync = createAcademySync(config, console);
+  if (academySync.enabled) {
+    botState.addLog("info", "Academy data sync enabled (demo bookings save directly).");
+  } else {
+    botState.addLog("info", "Academy data sync not configured - WhatsApp bookings will wait on the WhatsApp Bot page.");
+  }
 
   if (config.aiProvider === "zenmux") {
     const primary = config.zenmuxModels[0];
@@ -50,11 +57,15 @@ async function main() {
     onRelink: async () => {
       if (!botHandle) throw new Error("Bot not started");
       return botHandle.relink();
+    },
+    onAutoReply: async (enabled) => {
+      if (!botHandle) throw new Error("Bot not started");
+      return botHandle.setAutoReply(enabled);
     }
   });
 
   let botHandle = null;
-  botHandle = await startWhatsAppBot(config, botState, store);
+  botHandle = await startWhatsAppBot(config, botState, store, academySync);
 }
 
 main().catch((err) => {

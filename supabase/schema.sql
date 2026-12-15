@@ -1,5 +1,47 @@
 -- SYB Hedayat Academy Desk shared state. Run in Supabase SQL Editor.
 -- Turn off public sign-ups in Authentication settings and create team accounts manually.
+--
+-- AUTHORIZED-ONLY access: a Supabase Auth account alone is NOT enough —
+-- the user must also have an Active row in academy_members (created by an
+-- Admin in Staff Access). There are deliberately NO anon policies, so
+-- signed-out/direct-link visitors get nothing from the database.
+-- Run this file first, then supabase/role-rls.sql (kept in sync below);
+-- or simply run supabase/setup.sql which applies everything in one go.
+
+-- ── Helpers (SECURITY DEFINER so policies can read academy_members) ──────
+create or replace function public.academy_member_is_active()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.academy_members m
+    where m.user_id = auth.uid() and m.status = 'Active'
+  );
+$$;
+
+create or replace function public.academy_member_can_write()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.academy_members m
+    where m.user_id = auth.uid()
+      and m.status = 'Active'
+      and m.role in ('Admin', 'Manager', 'Attendance', 'Teacher')
+  );
+$$;
+
+create or replace function public.academy_member_is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.academy_members m
+    where m.user_id = auth.uid()
+      and m.status = 'Active'
+      and m.role = 'Admin'
+  );
+$$;
+
+grant execute on function public.academy_member_is_active() to authenticated;
+grant execute on function public.academy_member_can_write() to authenticated;
+grant execute on function public.academy_member_is_admin() to authenticated;
+
+-- ── Shared academy state (single JSON payload, id = 'main') ──────────────
 create table if not exists public.academy_state (
   id text primary key check (id = 'main'),
   payload jsonb not null default '{}'::jsonb,
@@ -7,11 +49,13 @@ create table if not exists public.academy_state (
 );
 alter table public.academy_state enable row level security;
 drop policy if exists "Academy team can read shared state" on public.academy_state;
-drop policy if exists "Academy team can write shared state" on public.academy_state;
 create policy "Academy team can read shared state" on public.academy_state
-  for select to authenticated using (true);
+  for select to authenticated using (public.academy_member_is_active());
+drop policy if exists "Academy team can write shared state" on public.academy_state;
 create policy "Academy team can write shared state" on public.academy_state
-  for all to authenticated using (true) with check (true);
+  for all to authenticated
+  using (public.academy_member_can_write())
+  with check (public.academy_member_can_write());
 
 -- Live updates for every open device. Without this the app only sees other
 -- devices' changes after a reload, and a stale tab can overwrite newer work.
@@ -43,7 +87,12 @@ create table if not exists public.academy_members (
 alter table public.academy_members enable row level security;
 drop policy if exists "Members can read team directory" on public.academy_members;
 create policy "Members can read team directory" on public.academy_members
-  for select to authenticated using (true);
+  for select to authenticated using (public.academy_member_is_active());
+drop policy if exists "Members can manage team directory" on public.academy_members;
+create policy "Members can manage team directory" on public.academy_members
+  for all to authenticated
+  using (public.academy_member_is_admin())
+  with check (public.academy_member_is_admin());
 -- Bootstrap the first administrator after creating that account manually in Supabase Auth:
 -- insert into public.academy_members (user_id,email,name,role)
 -- select id,email,'Admin','Admin' from auth.users where email = 'YOUR_ADMIN_EMAIL';
@@ -72,6 +121,6 @@ create table if not exists public.zoom_events (
 alter table public.zoom_events enable row level security;
 drop policy if exists "Academy team can read Zoom events" on public.zoom_events;
 create policy "Academy team can read Zoom events" on public.zoom_events
-  for select to authenticated using (true);
+  for select to authenticated using (public.academy_member_is_active());
 -- No insert/update/delete policies: Zoom webhooks write with the service role.
 create index if not exists zoom_events_meeting_idx on public.zoom_events (meeting_id, created_at desc);

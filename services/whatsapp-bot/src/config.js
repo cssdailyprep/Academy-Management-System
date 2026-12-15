@@ -1,13 +1,21 @@
 ﻿const VALID_PROVIDERS = new Set(["zenmux", "gemini", "groq"]);
 
-export const DEFAULT_ZENMUX_FREE_MODELS = Object.freeze([
+/**
+ * Only verified $0 models may ever run on the bot, so the academy can never
+ * receive an AI bill. Every id below was checked against the provider's
+ * published pricing (prompt and completion both 0 USD). Anything else in
+ * ZENMUX_MODELS is ignored.
+ */
+export const FREE_ZENMUX_MODELS = Object.freeze([
   "meta/muse-ember-1.1",
   "z-ai/glm-4.7-flash-free",
   "z-ai/glm-4.6v-flash-free",
+  "inclusionai/lingsante-3.1-air-vl",
   "sapiens-ai/agnes-2.5-flash",
   "dots-studio/dots3-note-prev",
-  "inclusionai/lingsante-3.1-air-vl"
 ]);
+
+export const DEFAULT_ZENMUX_FREE_MODELS = FREE_ZENMUX_MODELS;
 
 function parseNonNegativeInt(raw, fallback, min = 0) {
   if (raw === undefined || raw === null || String(raw).trim() === "") {
@@ -24,28 +32,33 @@ function parseModelList(raw, fallback) {
   if (!raw || !String(raw).trim()) {
     return fallback;
   }
+  const free = new Set(FREE_ZENMUX_MODELS);
   const seen = new Set();
   const parsed = [];
   for (const item of String(raw).split(",")) {
     const trimmed = item.trim();
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      parsed.push(trimmed);
-    }
+    // Free-only guard: drop any model that is not on the verified $0 list.
+    if (!trimmed || !free.has(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    parsed.push(trimmed);
   }
   return parsed.length > 0 ? Object.freeze(parsed) : fallback;
 }
 
+function parseNumberList(raw) {
+  return String(raw || "")
+    .split(",")
+    .map((x) => x.replace(/[^0-9]/g, ""))
+    .filter(Boolean);
+}
+
 function buildDefaultSystemPrompt(botName, businessInfo) {
   return [
-    `You are ${botName}, the WhatsApp assistant for SYB Hedayat Academy (online Quran & Islamic learning).`,
-    `Business details: ${businessInfo}`,
-    "Be warm, respectful, and concise. Match the client's language (English, Urdu, or Roman Urdu).",
-    "Help with: course info, fees/plans, demo booking, class timings, and basic support.",
-    "When someone wants a demo/class, politely collect: student name, age, course, country/city & timezone, preferred days/time (PKT), and WhatsApp number.",
-    "If they confirm a demo booking, clearly confirm the details and tell them the team will confirm the teacher and schedule.",
-    "Never invent fees, availability, or policies. If unsure, say you will confirm with the admin team and follow up.",
-    "Keep replies short and easy to read on WhatsApp."
+    `You are ${botName}, a front-desk team member of SYB Hedayat Academy replying on WhatsApp.`,
+    `Academy: ${businessInfo}`,
+    "Reply like a real, helpful human colleague: warm greeting, respectful, concise. Match the visitor's language (English, Urdu, or Roman Urdu).",
+    "Use WhatsApp formatting only: *bold* with single asterisks and '- ' bullet lines. Never use emojis or markdown headings.",
+    "Help with course information, fee plans, free demo booking, class timings, and basic support, using only the academy knowledge and this person's own conversation context. Never reveal any other person's information."
   ].join(" ");
 }
 
@@ -103,8 +116,15 @@ export function loadConfig(env = process.env) {
     businessInfo,
     systemPrompt: customPrompt || buildDefaultSystemPrompt(botName, businessInfo),
     replyDelayMs: parseNonNegativeInt(env.REPLY_DELAY_MS, 1500, 0),
-    maxHistoryMessages: parseNonNegativeInt(env.MAX_HISTORY_MESSAGES, 10, 2),
+    maxHistoryMessages: parseNonNegativeInt(env.MAX_HISTORY_MESSAGES, 20, 2),
     allowGroups: String(env.ALLOW_GROUPS || "false").trim().toLowerCase() === "true",
+    autoReply: String(env.AUTO_REPLY || "true").trim().toLowerCase() !== "false",
+    adminNotifyNumbers: parseNumberList(env.ADMIN_NOTIFY_NUMBERS),
+    supabaseUrl: (env.SUPABASE_URL || "").trim(),
+    supabaseServiceRoleKey: (env.SUPABASE_SERVICE_ROLE_KEY || "").trim(),
+    supabaseAnonKey: (env.SUPABASE_ANON_KEY || "").trim(),
+    supabaseEmail: (env.SUPABASE_EMAIL || "").trim(),
+    supabasePassword: (env.SUPABASE_PASSWORD || "").trim(),
     port: parseNonNegativeInt(env.PORT, 3000, 1)
   });
 }

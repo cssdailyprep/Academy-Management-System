@@ -382,50 +382,105 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
         )}
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-1.5" aria-label="Filter demos by date">
-        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
-        <button
-          type="button"
-          onClick={() => onDateFilterChange('')}
-          aria-pressed={!dateFilter}
-          className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${!dateFilter ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
-        >
-          All dates ({dateCounts.All})
-        </button>
-        {DEMO_DATE_FILTERS.map((f) => (
-          <button
-            key={f.value}
-            type="button"
-            onClick={() => onDateFilterChange(dateFilter === f.value ? '' : f.value)}
-            aria-pressed={dateFilter === f.value}
-            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${dateFilter === f.value ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
-          >
-            {f.label} ({dateCounts[f.value]})
-          </button>
-        ))}
-        <div className="ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5">
-          <Search size={14} className="text-muted" />
-          <input
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Search demos…"
-            className="w-36 bg-transparent text-xs text-ink outline-0 placeholder:text-muted"
-          />
-        </div>
-      </div>
+      {/* One-line toolbar: status + date quick filters together, search on
+          the right. Narrow screens wrap each group; no sideways scroll. */}
+      <div className="mb-4 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1" aria-label="Filter demos by status">
+            {['All', 'Pending', 'Past', 'Enrolled', 'Cancelled'].map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => onStatusFilterChange(s)}
+                aria-pressed={statusFilter === s}
+                title={`Show ${s === 'All' ? 'all' : s.toLowerCase()} demos`}
+                className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand shadow-xs' : 'text-muted hover:bg-pale hover:text-ink'}`}
+              >
+                <span className="break-words">{s}</span>
+                <span className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${statusFilter === s ? 'bg-brand text-white' : 'bg-pale text-muted'}`}>
+                  {s === 'All' ? statusCounts.All : statusCounts[s]}
+                </span>
+              </button>
+            ))}
+          </div>
 
-      <div className="mb-4 flex flex-wrap items-center gap-1" aria-label="Filter demos by status">
-        {['All', 'Pending', 'Past', 'Enrolled', 'Cancelled'].map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => onStatusFilterChange(s)}
-            aria-pressed={statusFilter === s}
-            className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand' : 'text-muted hover:bg-pale hover:text-ink'}`}
-          >
-            {s === 'All' ? `All (${statusCounts.All})` : `${s} (${statusCounts[s]})`}
-          </button>
-        ))}
+          <span className="hidden h-5 w-px shrink-0 bg-line sm:block" aria-hidden="true" />
+
+          <div className="flex min-w-0 flex-wrap items-center gap-1" aria-label="Filter demos by date">
+            <CalendarDays size={13} className="mr-0.5 shrink-0 text-muted" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => onDateFilterChange('')}
+              aria-pressed={!dateFilter}
+              title="Show demos on all dates"
+              className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${!dateFilter ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+            >
+              <span className="break-words">All dates</span>
+              <span className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${!dateFilter ? 'bg-white/20 text-white' : 'bg-pale text-muted'}`}>{dateCounts.All}</span>
+            </button>
+            {DEMO_DATE_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => onDateFilterChange(dateFilter === f.value ? '' : f.value)}
+                aria-pressed={dateFilter === f.value}
+                title={`Show ${f.label.toLowerCase()} demos only — click again for all dates`}
+                className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${dateFilter === f.value ? 'bg-brand text-white shadow-xs' : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'}`}
+              >
+                <span className="break-words">{f.label}</span>
+                <span className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${dateFilter === f.value ? 'bg-white/20 text-white' : 'bg-pale text-muted'}`}>{dateCounts[f.value]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex h-8 min-w-0 items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 focus-within:border-brand-2 max-sm:ml-0 max-sm:w-full sm:flex-none lg:w-32 lg:flex-none">
+            <Search size={14} className="shrink-0 text-muted" />
+            <input
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Search demos…"
+              aria-label="Search demos"
+              className="w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted sm:w-32"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => onQueryChange('')}
+                aria-label="Clear search"
+                title="Clear search"
+                className="grid size-5 shrink-0 place-items-center rounded-full text-muted transition hover:bg-pale hover:text-brand"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(statusFilter !== 'All' || dateFilter || query.trim()) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="break-words text-[11px] font-semibold text-muted">
+              Showing {visible.length} of {demos?.length || 0}
+            </span>
+            {statusFilter !== 'All' && (
+              <button type="button" onClick={() => onStatusFilterChange('All')} title="Remove the status filter" className="inline-flex items-center gap-1 rounded-full bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand transition hover:bg-brand hover:text-white">
+                Status: {statusFilter} <X size={11} />
+              </button>
+            )}
+            {dateFilter && (
+              <button type="button" onClick={() => onDateFilterChange('')} title="Remove the date filter" className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white">
+                Date: {dateFilter} <X size={11} />
+              </button>
+            )}
+            {query.trim() && (
+              <button type="button" onClick={() => onQueryChange('')} title="Clear the search" className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-[11px] font-semibold text-muted transition hover:border-brand/30 hover:text-brand">
+                Search: “{query.trim()}” <X size={11} />
+              </button>
+            )}
+            <button type="button" onClick={() => { onStatusFilterChange('All'); onDateFilterChange(''); onQueryChange(''); }} aria-label="Clear all filters" title="Clear all filters" className="text-[11px] font-semibold text-brand underline-offset-2 hover:underline">
+              Clear all
+            </button>
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -614,7 +669,11 @@ class ErrorBoundary extends React.Component {
 }
 
 function App() {
-  const [store, setStore] = useState(readStore);
+  // Database-only: initial data is just the in-memory seed skeleton shown
+  // while the shared database copy loads (never persisted, never read from
+  // localStorage). As soon as an authorized user signs in, loadCloud()
+  // replaces this with the academy_state payload from Supabase.
+  const [store, setStore] = useState(() => ({ data: hydrateAndRepairData(seed), mode: 'local' }));
   const [data, setData] = useState(store.data);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -3341,7 +3400,7 @@ function App() {
   async function runSingleAiSideEffect(fx, { createdMeetings = [] } = {}) {
     // Role gate for side effects: WhatsApp/Zoom side effects only run when the
     // signed-in role holds the matching permission (messaging / teachers).
-    if (fx?.type === 'send_whatsapp' && !hasMemberPermission(member, 'messaging', hasCloudAuth)) {
+    if ((fx?.type === 'send_whatsapp' || fx?.type === 'import_whatsapp_bookings') && !hasMemberPermission(member, 'messaging', hasCloudAuth)) {
       return {
         ok: false,
         error: 'permission',
@@ -3425,6 +3484,46 @@ function App() {
         error: 'clipboard unavailable',
         text: `Could not copy automatically. Open Student Links to copy "${p.title || 'this link'}" manually: ${p.url || text}`,
       };
+    }
+    if (fx?.type === 'import_whatsapp_bookings') {
+      try {
+        const res = await fetch('/api/whatsapp/api/pending-bookings', { cache: 'no-store' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || json.ok === false) throw new Error(json.error || 'Could not load WhatsApp bookings');
+        const bookings = Array.isArray(json.bookings) ? json.bookings : [];
+        if (!bookings.length) {
+          return { ok: true, text: 'No new WhatsApp demo bookings are waiting. Bookings appear here after a visitor confirms a demo on WhatsApp.' };
+        }
+        const names = [];
+        for (const b of bookings) {
+          const record = {
+            name: b.name || '',
+            date: b.date || '',
+            time: b.time || '',
+            course: b.course || '',
+            teacherPreference: b.teacherPreference || '',
+            contact: b.contact || b.whatsapp || '',
+            whatsapp: b.whatsapp || b.contact || '',
+            age: b.age || '',
+            country: b.country || '',
+            plan: b.plan || '',
+            status: 'Scheduled',
+            enrollment: 'Pending',
+            payment: 'Pending',
+            source: 'WhatsApp Bot',
+            notes: [b.notes || '', b.timezone ? `Timezone: ${b.timezone}` : '', 'Booked on WhatsApp'].filter(Boolean).join(' | '),
+          };
+          const applied = upsertRecord(dataRef.current, 'demos', record);
+          if (!applied.ok) throw new Error(applied.error || 'Could not add a demo');
+          dataRef.current = applied.data;
+          setData(applied.data);
+          names.push(record.name || 'New demo');
+          await fetch(`/api/whatsapp/api/pending-bookings/${encodeURIComponent(b.id)}`, { method: 'POST' }).catch(() => {});
+        }
+        return { ok: true, text: `Added ${names.length} WhatsApp demo booking${names.length === 1 ? '' : 's'} to Demos: ${names.join(', ')}.` };
+      } catch (e) {
+        return { ok: false, error: e?.message || 'unknown error', text: `WhatsApp bookings were not added: ${e?.message || 'unknown error'}` };
+      }
     }
     if (fx?.type === 'send_whatsapp') {
       const p = fx.payload || {};
@@ -4759,7 +4858,7 @@ function App() {
 
           {page === 'WhatsApp Inbox' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}
           {page === 'WhatsApp Web' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="web" />}
-          {page === 'WhatsApp Bot' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppBotPage onNotify={setToast} />}
+          {page === 'WhatsApp Bot' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppBotPage onNotify={setToast} go={go} onCreateDemo={(record) => saveRecord('demos', record)} />}
 
           {page === 'Zoom Meetings' && hasMemberPermission(member, 'teachers', hasCloudAuth) && (
             <ZoomPage

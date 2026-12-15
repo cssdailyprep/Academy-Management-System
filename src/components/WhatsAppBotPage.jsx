@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -6,8 +6,11 @@ import {
   Link2,
   LoaderCircle,
   LogOut,
+  CalendarPlus,
   MessageCircle,
+  PauseCircle,
   Phone,
+  PlayCircle,
   QrCode,
   RefreshCw,
   Send,
@@ -47,13 +50,30 @@ function jidLabel(jid) {
   return String(jid).replace(/@s\.whatsapp\.net$/i, '').replace(/@lid$/i, '').replace(/@g\.us$/i, ' (group)');
 }
 
-export function WhatsAppBotPage({ onNotify }) {
+function formatPhone(digits) {
+  const d = String(digits || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('92') && d.length === 12) return `+92 ${d.slice(2, 5)} ${d.slice(5)}`;
+  if (d.startsWith('0') && d.length === 11) return `0${d.slice(1, 4)} ${d.slice(4)}`;
+  return `+${d}`;
+}
+
+function chatTitle(m) {
+  if (m.chatName) return m.chatName;
+  const byNumber = formatPhone(m.chatNumber);
+  if (byNumber) return byNumber;
+  return jidLabel(m.jid) || 'WhatsApp chat';
+}
+
+export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
   const { canEdit, canManageStaff, member } = usePermissions();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [busy, setBusy] = useState('');
+  const [recent, setRecent] = useState([]);
+  const [bookings, setBookings] = useState([]);
   const [testNumber, setTestNumber] = useState('');
   const [testMessage, setTestMessage] = useState('');
   const esRef = useRef(null);
@@ -68,6 +88,18 @@ export function WhatsAppBotPage({ onNotify }) {
       if (!res.ok) throw new Error(json.error || `Could not load WhatsApp bot status (${res.status})`);
       setData(json);
       setError('');
+      try {
+        const [rRes, bRes] = await Promise.all([
+          fetch(api('/api/recent-messages?limit=30'), { cache: 'no-store' }),
+          fetch(api('/api/pending-bookings'), { cache: 'no-store' }),
+        ]);
+        const rJson = await rRes.json().catch(() => ({}));
+        const bJson = await bRes.json().catch(() => ({}));
+        if (rRes.ok) setRecent(Array.isArray(rJson.messages) ? rJson.messages : []);
+        if (bRes.ok) setBookings(Array.isArray(bJson.bookings) ? bJson.bookings : []);
+      } catch {
+        // Recent/bookings are best-effort extras on top of the main status.
+      }
     } catch (e) {
       setError(e?.message || 'Could not reach the WhatsApp bot service.');
     } finally {
@@ -149,6 +181,61 @@ export function WhatsAppBotPage({ onNotify }) {
     }
   };
 
+  const handleToggleAutoReply = async () => {
+    if (!canControl) return;
+    const next = !(data?.autoReplyEnabled !== false);
+    setBusy('autoreply');
+    try {
+      const res = await fetch(api('/api/autoreply'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.ok === false) throw new Error(json.error || 'Could not change auto-reply');
+      onNotify?.(next ? 'Auto-reply is on. The bot will answer new WhatsApp messages.' : 'Auto-reply is paused. New messages will wait for you in the Inbox.');
+      await load(true);
+    } catch (e) {
+      onNotify?.(e?.message || 'Could not change auto-reply.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleAddBookingToDemos = async (booking) => {
+    if (!onCreateDemo) {
+      onNotify?.('Demo records can be added from the website when you are signed in.');
+      return;
+    }
+    setBusy(`booking-${booking.id}`);
+    try {
+      onCreateDemo({
+        name: booking.name || '',
+        date: booking.date || '',
+        time: booking.time || '',
+        course: booking.course || '',
+        teacherPreference: booking.teacherPreference || '',
+        contact: booking.contact || booking.whatsapp || '',
+        whatsapp: booking.whatsapp || booking.contact || '',
+        age: booking.age || '',
+        country: booking.country || '',
+        plan: booking.plan || '',
+        status: 'Scheduled',
+        enrollment: 'Pending',
+        payment: 'Pending',
+        source: 'WhatsApp Bot',
+        notes: [booking.notes || '', booking.timezone ? `Timezone: ${booking.timezone}` : '', 'Booked on WhatsApp'].filter(Boolean).join(' | '),
+      });
+      await fetch(api(`/api/pending-bookings/${encodeURIComponent(booking.id)}`), { method: 'POST' }).catch(() => {});
+      onNotify?.(`Demo added for ${booking.name || 'the student'}.`);
+      await load(true);
+    } catch (e) {
+      onNotify?.(e?.message || 'Could not add the demo.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const handleSendTest = async () => {
     if (!canControl) return;
     const number = testNumber.replace(/[^0-9]/g, '');
@@ -175,7 +262,11 @@ export function WhatsAppBotPage({ onNotify }) {
     }
   };
 
-  const recentMessages = useMemo(() => (data?.recentMessages || []).slice().reverse().slice(0, 20), [data?.recentMessages]);
+  const recentMessages = useMemo(() => {
+    if (recent.length) return recent.slice(0, 20);
+    return (data?.recentMessages || []).slice().reverse().slice(0, 20).map((m) => ({ ...m, direction: m.direction, chatName: '', chatNumber: '' }));
+  }, [recent, data?.recentMessages]);
+  const autoReplyEnabled = data?.autoReplyEnabled !== false;
   const logs = useMemo(() => (data?.logs || []).slice().reverse().slice(0, 30), [data?.logs]);
 
   return (
@@ -315,11 +406,63 @@ export function WhatsAppBotPage({ onNotify }) {
                 </div>
               </div>
               <div className="rounded-xl border border-line bg-pale/50 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-widest text-muted">Chats synced</div>
+                <div className="mt-1 text-sm font-semibold text-ink">{data?.store?.chats ?? '-'}</div>
+              </div>
+              <div className="rounded-xl border border-line bg-pale/50 p-3">
+                <div className="text-[10px] font-bold uppercase tracking-widest text-muted">Messages stored</div>
+                <div className="mt-1 text-sm font-semibold text-ink">{data?.store?.messages ?? '-'}</div>
+              </div>
+              <div className="rounded-xl border border-line bg-pale/50 p-3">
                 <div className="text-[10px] font-bold uppercase tracking-widest text-muted">Last update</div>
                 <div className="mt-1 text-sm font-semibold text-ink">{fmtTs(data?.updatedAt) || '—'}</div>
               </div>
             </div>
           </Card>
+
+          <Card>
+            <CardHeader
+              title="Auto Reply"
+              sub={autoReplyEnabled ? 'The bot answers new WhatsApp messages itself.' : 'Paused - new messages will wait for you in the Inbox.'}
+              action={<Badge status={autoReplyEnabled ? 'Active' : 'Pending'}>{autoReplyEnabled ? 'On' : 'Paused'}</Badge>}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+              <p className="max-w-md text-xs leading-relaxed text-muted">
+                Pause auto-reply when you want to handle chats yourself in the Inbox. Manual sending always works.
+              </p>
+              <Button variant={autoReplyEnabled ? 'secondary' : 'primary'} size="sm" onClick={handleToggleAutoReply} disabled={!canControl || busy === 'autoreply'}>
+                {busy === 'autoreply' ? <LoaderCircle size={14} className="animate-spin" /> : autoReplyEnabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+                {autoReplyEnabled ? 'Pause auto-reply' : 'Resume auto-reply'}
+              </Button>
+            </div>
+          </Card>
+
+          {bookings.length > 0 && (
+            <Card>
+              <CardHeader
+                title="New demo bookings from WhatsApp"
+                sub="Booked through WhatsApp chat. Add each one to Demos here."
+                action={<Badge status="Pending">{bookings.length} waiting</Badge>}
+              />
+              <div className="space-y-2 p-4 sm:p-5">
+                {bookings.map((b) => (
+                  <div key={b.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-pale/40 px-3.5 py-3">
+                    <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mint text-brand"><CalendarPlus size={18} /></div>
+                    <div className="min-w-0 flex-1">
+                      <b className="block break-words text-xs font-semibold text-ink">{b.name || 'New demo'}{b.course ? ` - ${b.course}` : ''}</b>
+                      <span className="block text-[11px] text-muted">
+                        {b.date || 'Date to confirm'}{b.time ? ` at ${b.time} PKT` : ''}{b.whatsapp || b.contact ? ` - ${formatPhone(b.whatsapp || b.contact)}` : ''}
+                      </span>
+                    </div>
+                    <Button variant="primary" size="sm" onClick={() => handleAddBookingToDemos(b)} disabled={busy === `booking-${b.id}`}>
+                      {busy === `booking-${b.id}` ? <LoaderCircle size={14} className="animate-spin" /> : <CalendarPlus size={14} />}
+                      Add to Demos
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
 
           <Card>
             <CardHeader
@@ -375,7 +518,7 @@ export function WhatsAppBotPage({ onNotify }) {
                         <span className={`rounded-md px-1.5 py-0.5 font-bold ${out ? 'bg-brand/10 text-brand' : 'bg-pale text-muted'}`}>
                           {out ? 'Sent' : 'Received'}
                         </span>
-                        <span className="font-medium text-muted">{jidLabel(m.jid)}</span>
+                        <button type="button" onClick={() => go?.('WhatsApp Inbox')} className="font-medium text-brand hover:underline"><span>{chatTitle(m)}</span>{m.chatNumber ? <span className="ml-1.5 text-muted">{formatPhone(m.chatNumber)}</span> : null}</button>
                         <span className="ml-auto text-muted">{fmtTs(m.ts)}</span>
                       </div>
                       <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-ink">{m.text}</p>

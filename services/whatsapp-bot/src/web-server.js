@@ -119,7 +119,7 @@ function proxyWaWebSocket(req, socket, head) {
  * Starts the HTTP server that serves the bot dashboard, the inbox API, and media.
  * @param {{ port: number, botState: any, config: any, store?: any, onLogout?: () => Promise<void>, onSend?: Function, onSendMedia?: Function, onMarkRead?: Function }} options
  */
-export function startWebServer({ port, botState, config, store, onLogout, onSend, onSendMedia, onMarkRead, onRelink }) {
+export function startWebServer({ port, botState, config, store, onLogout, onSend, onSendMedia, onMarkRead, onRelink, onAutoReply }) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
@@ -132,6 +132,7 @@ export function startWebServer({ port, botState, config, store, onLogout, onSend
       const snap = botState.snapshot();
       return sendJson(res, 200, {
         ...snap,
+        store: store ? store.getCounts() : null,
         config: {
           botName: config.botName,
           aiProvider: config.aiProvider,
@@ -155,6 +156,35 @@ export function startWebServer({ port, botState, config, store, onLogout, onSend
       const limit = Number(url.searchParams.get("limit") || 300);
       const messages = store ? store.getMessages(jid, limit) : [];
       return sendJson(res, 200, { ok: true, jid, messages });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/recent-messages") {
+      const limit = Number(url.searchParams.get("limit") || 30);
+      const messages = store ? store.getRecentMessages(limit) : [];
+      return sendJson(res, 200, { ok: true, messages });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/pending-bookings") {
+      const bookings = store ? store.listPendingBookings() : [];
+      return sendJson(res, 200, { ok: true, bookings });
+    }
+
+    if (req.method === "POST" && url.pathname.startsWith("/api/pending-bookings/")) {
+      const id = decodeURIComponent(url.pathname.slice("/api/pending-bookings/".length));
+      const synced = store ? store.markBookingSynced(id) : false;
+      return sendJson(res, synced ? 200 : 404, { ok: synced, synced });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/autoreply") {
+      if (!onAutoReply) return sendJson(res, 400, { ok: false, error: "Auto-reply toggle not supported" });
+      try {
+        const raw = await readBody(req);
+        const body = raw ? JSON.parse(raw) : {};
+        const result = await onAutoReply(Boolean(body.enabled));
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
     }
 
     if (req.method === "POST" && url.pathname === "/api/read") {

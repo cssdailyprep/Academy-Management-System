@@ -397,7 +397,7 @@ export function OverviewPage({
                 {visibleAgenda.map((s) => (
                   <div
                     key={`${s.agendaType}-${s.id}`}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3 sm:flex-nowrap"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 items-center gap-3">
                       <div className="w-16 shrink-0 text-xs tabular-nums">

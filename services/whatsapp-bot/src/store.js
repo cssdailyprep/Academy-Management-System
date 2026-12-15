@@ -9,10 +9,36 @@ const MAX_MESSAGES_PER_CHAT = 300;
 const MAX_CHATS = 300;
 const MAX_TOTAL_MESSAGES = 12000;
 
+const PLACEHOLDER_RE = /^\[[a-z]+\]$/i;
+
+function isUsableMessage(m) {
+  if (!m) return false;
+  const text = String(m.text || "").trim();
+  if (text && !PLACEHOLDER_RE.test(text)) return true;
+  // Media without caption is still usable.
+  if (m.media) return true;
+  if (["image", "video", "audio", "document", "sticker"].includes(m.type) && text) return true;
+  return false;
+}
+
+function digitsOf(jid) {
+  return String(jid || "").replace(/[^0-9]/g, "");
+}
+
+function isLidJid(jid) {
+  return String(jid || "").endsWith("@lid");
+}
+
+function isPnJid(jid) {
+  return String(jid || "").endsWith("@s.whatsapp.net");
+}
+
 /**
  * Persistent WhatsApp chat/message store used by the web inbox.
  * Keeps a capped amount of history in memory and saves it to disk (debounced)
- * so chats survive container restarts.
+ * so chats survive container restarts. Also resolves LID chats to phone
+ * numbers/names, keeps recent messages for the bot page, and holds pending
+ * WhatsApp demo bookings until the admin adds them in the website.
  */
 export function createWhatsAppStore(logger = console) {
   mkdirSync(DATA_DIR, { recursive: true });
@@ -21,6 +47,9 @@ export function createWhatsAppStore(logger = console) {
   /** @type {Map<string, {jid: string, name: string, unread: number, lastTs: number, messages: any[]}>} */
   const chats = new Map();
   const contacts = new Map();
+  /** @type {Map<string, string>} lid jid -> pn jid */
+  const lidNumbers = new Map();
+  let pendingBookings = [];
   let saveTimer = null;
   let dirty = false;
 
@@ -28,18 +57,30 @@ export function createWhatsAppStore(logger = console) {
     try {
       if (!existsSync(STORE_FILE)) return;
       const raw = JSON.parse(readFileSync(STORE_FILE, "utf8"));
+      for (const [jid, name] of raw.contacts || []) contacts.set(jid, name);
+      for (const [lid, pn] of raw.lidNumbers || []) lidNumbers.set(lid, pn);
+      pendingBookings = Array.isArray(raw.pendingBookings) ? raw.pendingBookings : [];
+      let purged = 0;
       for (const c of raw.chats || []) {
         if (!c?.jid) continue;
+        const messages = (Array.isArray(c.messages) ? c.messages : []).filter((m) => {
+          if (isUsableMessage(m)) return true;
+          purged += 1;
+          return false;
+        });
+        if (!messages.length) continue;
+        const last = messages[messages.length - 1];
         chats.set(c.jid, {
           jid: c.jid,
           name: c.name || "",
           unread: Number(c.unread) || 0,
-          lastTs: Number(c.lastTs) || 0,
-          messages: Array.isArray(c.messages) ? c.messages : [],
+          lastTs: Number(c.lastTs) || (last ? Number(last.ts) || 0 : 0),
+          messages,
         });
       }
-      for (const [jid, name] of raw.contacts || []) contacts.set(jid, name);
-      logger.log?.(`[store] Loaded ${chats.size} chat(s) from disk`);
+      for (const [lid, pn] of Array.from(lidNumbers.entries())) mergeLidChat(lid, pn);
+      if (purged > 0 || chats.size !== (raw.chats || []).length) dirty = true;
+      logger.log?.(`[store] Loaded ${chats.size} chat(s) from disk${purged ? ` (removed ${purged} empty/system entries)` : ""}`);
     } catch (err) {
       logger.error?.(`[store] Could not load store: ${err.message}`);
     }
@@ -47,9 +88,11 @@ export function createWhatsAppStore(logger = console) {
 
   function serialize() {
     return JSON.stringify({
-      version: 1,
+      version: 2,
       savedAt: new Date().toISOString(),
       contacts: Array.from(contacts.entries()),
+      lidNumbers: Array.from(lidNumbers.entries()),
+      pendingBookings,
       chats: Array.from(chats.values()).map((c) => ({
         jid: c.jid,
         name: c.name,
@@ -110,7 +153,6 @@ export function createWhatsAppStore(logger = console) {
         c.messages.splice(0, c.messages.length - MAX_MESSAGES_PER_CHAT);
       }
     }
-    // Global cap: drop oldest messages from oldest chats first.
     let total = totalMessages();
     if (total <= MAX_TOTAL_MESSAGES) return;
     const sorted = Array.from(chats.values()).sort((a, b) => a.lastTs - b.lastTs);
@@ -137,16 +179,86 @@ export function createWhatsAppStore(logger = console) {
     return contacts.get(jid) || chats.get(jid)?.name || "";
   }
 
+  function setLidNumber(lidJid, pnJid) {
+    const lid = String(lidJid || "").trim();
+    const pn = String(pnJid || "").trim();
+    if (!lid || !pn || !isLidJid(lid) || !isPnJid(pn)) return false;
+    if (lidNumbers.get(lid) === pn) return false;
+    lidNumbers.set(lid, pn);
+    mergeLidChat(lid, pn);
+    scheduleSave();
+    return true;
+  }
+
+  function mergeLidChat(lidJid, pnJid) {
+    const lidChat = chats.get(lidJid);
+    if (!lidChat) return;
+    let pnChat = chats.get(pnJid);
+    if (!pnChat) {
+      pnChat = { jid: pnJid, name: lidChat.name || contacts.get(pnJid) || "", unread: 0, lastTs: 0, messages: [] };
+      chats.set(pnJid, pnChat);
+    }
+    const seen = new Set(pnChat.messages.map((m) => m.id).filter(Boolean));
+    for (const m of lidChat.messages) {
+      if (m.id && seen.has(m.id)) continue;
+      pnChat.messages.push(m);
+      if (m.id) seen.add(m.id);
+    }
+    pnChat.messages.sort((a, b) => Number(a.ts) - Number(b.ts));
+    pnChat.unread = Number(pnChat.unread) + Number(lidChat.unread);
+    pnChat.lastTs = Math.max(Number(pnChat.lastTs) || 0, Number(lidChat.lastTs) || 0);
+    if (!pnChat.name) pnChat.name = lidChat.name || contacts.get(pnJid) || "";
+    if (lidChat.name && !contacts.has(lidJid)) contacts.set(lidJid, lidChat.name);
+    chats.delete(lidJid);
+    trimMessages();
+  }
+
+  function resolveNumberJid(jid) {
+    if (!jid) return "";
+    if (isPnJid(jid)) return jid;
+    return lidNumbers.get(jid) || "";
+  }
+
+  function resolveDigits(jid) {
+    const pn = resolveNumberJid(jid);
+    if (pn) return digitsOf(pn);
+    if (isPnJid(jid)) return digitsOf(jid);
+    return "";
+  }
+
+  function resolveName(jid) {
+    if (!jid) return "";
+    const pn = resolveNumberJid(jid);
+    return (
+      contacts.get(jid) ||
+      (pn ? contacts.get(pn) : "") ||
+      chats.get(jid)?.name ||
+      (pn ? chats.get(pn)?.name : "") ||
+      ""
+    );
+  }
+
+  function listLidJids() {
+    return Array.from(chats.keys()).filter((j) => isLidJid(j) && !lidNumbers.has(j));
+  }
+
   function hasMessage(jid, id) {
     if (!id) return false;
     const chat = chats.get(jid);
-    return Boolean(chat && chat.messages.some((m) => m.id === id));
+    if (chat && chat.messages.some((m) => m.id === id)) return true;
+    const pn = resolveNumberJid(jid);
+    if (pn && pn !== jid) {
+      const alt = chats.get(pn);
+      return Boolean(alt && alt.messages.some((m) => m.id === id));
+    }
+    return false;
   }
 
   function addMessage(msg) {
     const jid = msg.jid;
     if (!jid) return false;
     if (msg.id && hasMessage(jid, msg.id)) return false;
+    if (!isUsableMessage(msg)) return false;
     const chat = getChat(jid);
     const ts = Number(msg.ts) || Date.now();
     chat.messages.push({
@@ -170,25 +282,36 @@ export function createWhatsAppStore(logger = console) {
   }
 
   function setMessageStatus(jid, id, status) {
-    const chat = chats.get(jid);
-    if (!chat || !id) return;
-    const m = chat.messages.find((x) => x.id === id);
-    if (m && m.status !== status) {
-      m.status = status;
-      scheduleSave();
+    const candidates = [jid, resolveNumberJid(jid)].filter(Boolean);
+    for (const target of candidates) {
+      const chat = chats.get(target);
+      if (!chat || !id) continue;
+      const m = chat.messages.find((x) => x.id === id);
+      if (m && m.status !== status) {
+        m.status = status;
+        scheduleSave();
+        return;
+      }
     }
   }
 
   function markRead(jid) {
-    const chat = chats.get(jid);
-    if (!chat || !chat.unread) return;
-    chat.unread = 0;
-    scheduleSave();
+    const candidates = [jid, resolveNumberJid(jid)].filter(Boolean);
+    let changed = false;
+    for (const target of candidates) {
+      const chat = chats.get(target);
+      if (chat && chat.unread) {
+        chat.unread = 0;
+        changed = true;
+      }
+    }
+    if (changed) scheduleSave();
   }
 
   function reset() {
     chats.clear();
     contacts.clear();
+    lidNumbers.clear();
     dirty = true;
     saveNow();
   }
@@ -199,7 +322,8 @@ export function createWhatsAppStore(logger = console) {
         const last = c.messages[c.messages.length - 1];
         return {
           jid: c.jid,
-          name: c.name || contacts.get(c.jid) || "",
+          name: resolveName(c.jid),
+          number: resolveDigits(c.jid),
           unread: c.unread,
           lastTs: c.lastTs,
           lastText: last ? last.text || `[${last.type}]` : "",
@@ -213,10 +337,63 @@ export function createWhatsAppStore(logger = console) {
   }
 
   function getMessages(jid, limit = 300) {
-    const chat = chats.get(jid);
+    const chat = chats.get(jid) || chats.get(resolveNumberJid(jid));
     if (!chat) return [];
     const n = Math.min(Math.max(Number(limit) || 300, 1), MAX_MESSAGES_PER_CHAT);
     return chat.messages.slice(-n);
+  }
+
+  function getRecentMessages(limit = 30) {
+    const n = Math.min(Math.max(Number(limit) || 30, 1), 100);
+    const all = [];
+    for (const c of chats.values()) {
+      const name = resolveName(c.jid);
+      const number = resolveDigits(c.jid);
+      for (const m of c.messages) {
+        all.push({
+          ...m,
+          jid: c.jid,
+          chatName: name,
+          chatNumber: number,
+          direction: m.fromMe ? "out" : "in",
+        });
+      }
+    }
+    all.sort((a, b) => Number(b.ts) - Number(a.ts));
+    return all.slice(0, n);
+  }
+
+  function getCounts() {
+    return {
+      chats: chats.size,
+      messages: totalMessages(),
+      contacts: contacts.size,
+      pendingBookings: pendingBookings.length,
+    };
+  }
+
+  function addPendingBooking(record) {
+    const booking = {
+      id: `WB-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      ...record,
+    };
+    pendingBookings.unshift(booking);
+    pendingBookings = pendingBookings.slice(0, 50);
+    scheduleSave();
+    return booking;
+  }
+
+  function listPendingBookings() {
+    return pendingBookings.filter((b) => b.status === "pending");
+  }
+
+  function markBookingSynced(id) {
+    const before = pendingBookings.length;
+    pendingBookings = pendingBookings.filter((b) => b.id !== id);
+    if (pendingBookings.length !== before) scheduleSave();
+    return pendingBookings.length !== before;
   }
 
   function mediaPath(fileName) {
@@ -231,18 +408,29 @@ export function createWhatsAppStore(logger = console) {
   }
 
   load();
+  if (dirty) saveNow();
 
   return {
     DATA_DIR,
     MEDIA_DIR,
     setContactName,
     getContactName,
+    setLidNumber,
+    resolveNumberJid,
+    resolveDigits,
+    resolveName,
+    listLidJids,
     addMessage,
     setMessageStatus,
     markRead,
     reset,
     getChats,
     getMessages,
+    getRecentMessages,
+    getCounts,
+    addPendingBooking,
+    listPendingBookings,
+    markBookingSynced,
     mediaPath,
     saveMedia,
     saveNow,

@@ -186,6 +186,7 @@ export const AI_ACTION_PERMISSION_MAP = {
   delete_record: 'deleteRecords',
   sync_database_audit: 'manageBackups',
   send_whatsapp_message: 'messaging',
+  import_whatsapp_bookings: 'messaging',
   share_demo_view: '__signedIn',
   prepare_lead_message: 'admissions',
   add_student_link: 'attendance',

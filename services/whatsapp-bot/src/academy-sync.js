@@ -36,6 +36,9 @@ export function createAcademySync(config, logger = console) {
 
   let client = null;
   let authed = false;
+  let cache = null;
+  let cacheAt = 0;
+  const CACHE_MS = 60 * 1000;
 
   async function getClient() {
     if (!enabled) return null;
@@ -54,9 +57,12 @@ export function createAcademySync(config, logger = console) {
   async function loadState() {
     const sb = await getClient();
     if (!sb) return { enabled: false, data: null };
+    if (cache && Date.now() - cacheAt < CACHE_MS) return { enabled: true, data: cache };
     const { data: row, error } = await sb.from("academy_state").select("payload").eq("id", "main").maybeSingle();
     if (error) throw new Error(`Could not load academy data: ${error.message}`);
     const data = row?.payload && typeof row.payload === "object" ? row.payload : null;
+    cache = data;
+    cacheAt = Date.now();
     return { enabled: true, data };
   }
 
@@ -234,8 +240,57 @@ export function createAcademySync(config, logger = console) {
     data.tasks.unshift(task);
 
     await saveState(data);
+    cache = data;
+    cacheAt = Date.now();
     logger.info?.(`[SYB] Saved demo ${demoId} / lead ${leadId} for ${name}`);
     return { ok: true, demo, lead, task };
+  }
+
+  function phoneMatches(record, digits) {
+    if (!digits) return false;
+    const candidates = [record?.whatsapp, record?.contact, record?.phone]
+      .map((v) => clean(v).replace(/[^0-9]/g, ""))
+      .filter(Boolean);
+    return candidates.some((c) => c === digits || c.endsWith(digits) || digits.endsWith(c));
+  }
+
+  /**
+   * Finds ONLY the record belonging to this WhatsApp number (student, demo,
+   * lead or intake). Returns a small summary with no other person's data, so
+   * the assistant can refer to this person's own course/teacher/timing.
+   */
+  async function findPersonByPhone(phone) {
+    try {
+      const digits = clean(phone).replace(/[^0-9]/g, "");
+      if (!digits) return null;
+      const { data: raw } = await loadState();
+      if (!raw) return null;
+      const d = ensureArrays(raw);
+      const pools = [
+        ["student", d.students],
+        ["demo", d.demos],
+        ["lead", d.leads],
+        ["intake", d.intake],
+      ];
+      for (const [kind, rows] of pools) {
+        const hit = (rows || []).find((r) => phoneMatches(r, digits));
+        if (!hit) continue;
+        return {
+          kind,
+          name: clean(hit.name || hit.studentName || ""),
+          course: clean(hit.course || ""),
+          teacher: clean(hit.teacher || ""),
+          date: clean(hit.date || hit.joined || ""),
+          time: clean(hit.time || ""),
+          status: clean(hit.status || hit.enrollment || ""),
+          plan: clean(hit.plan || ""),
+        };
+      }
+      return null;
+    } catch (err) {
+      logger.warn?.(`[SYB] findPersonByPhone failed: ${err.message}`);
+      return null;
+    }
   }
 
   async function getSummaryForPrompt() {
@@ -244,12 +299,11 @@ export function createAcademySync(config, logger = console) {
       if (!data) return "Academy live data is not connected.";
       const d = ensureArrays(data);
       const today = todayIso();
-      const scheduledDemos = (d.demos || []).filter((x) => x.status === "Scheduled" && x.date >= today).slice(0, 10);
-      const teachers = (d.teachers || []).filter((t) => String(t.status || "Active") === "Active").slice(0, 30);
       return JSON.stringify({
         today,
-        activeTeachers: teachers.map((t) => ({ name: t.name, subjects: t.subjects, availability: t.availability })),
-        upcomingDemos: scheduledDemos.map((x) => ({ name: x.name, date: x.date, time: x.time, teacher: x.teacher, course: x.course, status: x.status })),
+        // Privacy: counts only - never other people's names or bookings.
+        upcomingDemoCount: (d.demos || []).filter((x) => x.status === "Scheduled" && x.date >= today).length,
+        activeTeacherCount: (d.teachers || []).filter((t) => String(t.status || "Active") === "Active").length,
         feePlans: ["2 days/week = 3000 PKR", "3 days/week = 4000 PKR", "4 days/week = 5000 PKR", "5 days/week = 6000 PKR"],
       });
     } catch (e) {
@@ -263,6 +317,7 @@ export function createAcademySync(config, logger = console) {
     loadState,
     saveState,
     createLeadAndDemo,
+    findPersonByPhone,
     getSummaryForPrompt,
   };
 }

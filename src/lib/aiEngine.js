@@ -286,6 +286,20 @@ export function aiDataSnapshot(data, context = {}) {
   return compactSnapshotValue({
     todayPKT: today,
     currentPage: context.page || 'Dashboard',
+    // System state (kept in sync with docs/DB-SYNC.md): tells the agent
+    // exactly what is implemented right now so it never claims otherwise.
+    systemState: {
+      access: 'login-only, authorized-only',
+      signedOutSees: 'login screen only (no preview, no demo-view, no direct-link data)',
+      signInRequires: 'Active academy_members row (Admin-managed in Staff Access)',
+      roles: ['Admin', 'Manager', 'Attendance', 'Teacher', 'Viewer'],
+      viewer: 'view-only (read/copy; no writes, no course/payment/lead-message content)',
+      storage: 'database-only (Supabase academy_state); localStorage never stores academy data; failed saves roll back',
+      dbSync: 'migrations in supabase/migrations/ applied automatically on every deploy (npm run db:apply / GitHub Actions); status page docs/DB-SYNC.md',
+      tables: ['academy_state (all academy data)', 'academy_members (staff roles)', 'zoom_settings (server-only)', 'zoom_events (webhook)'],
+      rls: 'SELECT Active members only; WRITE active non-Viewer only; no anon access',
+      roleChanges: 'Admin can change any staff role/permissions anytime in Staff Access',
+    },
     currentPageIssues: currentPageIssues.map(({ badge, title, detail, fixLabel }) => ({
       badge,
       title,
@@ -703,9 +717,11 @@ RESPONSE STYLE (CRITICAL):
 - HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
+- WHATSAPP BOT & BOOKINGS: The WhatsApp Bot page shows synced chats, recent messages, auto-reply on/off, and any demo bookings captured from WhatsApp chats that are waiting to be added. When the admin asks to add those WhatsApp bookings to Demos, use import_whatsapp_bookings. Never claim a WhatsApp booking was added unless that action (or the WhatsApp Bot page button) really added it.
 - ZOOM MEETINGS, LINKS & AUTO ATTENDANCE: Use create_zoom_meeting to create a real Zoom meeting for a demo or class; when the admin also asks to inform people, set sendLinks:true (or use send_zoom_links for an existing meeting). Always name the student and teacher properly. Attendance is auto-marked ONLY when both the teacher and the student join a SYB Zoom meeting for at least 5 minutes (snapshot zoomMeetings shows attendanceApplied/attendanceNote). If a class happened directly on the teacher's own Zoom call outside the system, there are no participants to verify - tell the admin to mark that attendance manually in Attendance. Never claim a Zoom meeting or link was created/sent unless the action was really applied.
 - STAFF ACCESS & ROLES: Current staff accounts and roles are in snapshot staffAccess. Supported roles are Admin (${ROLE_HELP.Admin}), Manager (${ROLE_HELP.Manager}), Attendance (${ROLE_HELP.Attendance}), Teacher (${ROLE_HELP.Teacher}), and Viewer (${ROLE_HELP.Viewer}). For Manager, Attendance and Teacher, individual capabilities (Attendance & Timetable, Leads/Demos/Follow-ups, Students & Courses, Teachers & Zoom, Fees & Teacher Payouts, Tasks/Events/WhatsApp, Delete Records, Backups & Imports) can also be toggled per staff member. Creating staff login accounts (with password or email invite), changing roles/permissions, or removing access is performed securely by an Admin on the Staff Access page — never claim you created or updated a staff login account yourself.
 - ROLE-BASED ACCESS (CRITICAL): ${accessNote || 'Always perform only the changes the signed-in role is permitted to make; anything outside their access must be politely refused with the plain-language reason, never silently prepared or claimed as done.'}
+- SYSTEM STATE (what is implemented right now — snapshot systemState is the machine-readable copy): Access is LOGIN-ONLY and AUTHORIZED-ONLY — nobody sees or uses the app without signing in with an account that has an Active staff record; there is NO preview mode and NO signed-out demo view (a copied demo link now just lands on the sign-in screen and needs login first). Roles are Admin, Manager, Attendance, Teacher and Viewer (view-only: reads/copies only, never sees course details, payment details or lead messages). An Admin can change any staff member's role or permissions at any time on the Staff Access page. ALL academy data lives ONLY in the shared database — never in browser storage — and every change saves there (if a save fails, the change is undone). The database schema itself is updated automatically with every deploy (migrations in supabase/migrations/, status page docs/DB-SYNC.md), so tables, security policies and app features always move together. If the admin asks how access, roles, storage or database sync work, answer from this exactly — never claim Preview mode, signed-out demo links, local copies or manual database steps still exist.
 
 DATABASE SNAPSHOT (JSON):
 ${JSON.stringify(snapshot)}
@@ -754,6 +770,8 @@ Supported action schemas:
   {"action":"convert_lead_to_demo","leadId":"L-...","record":{"date":"YYYY-MM-DD","time":"17:00","teacher":"..."}}
 - Audit and auto-repair relational sync issues:
   {"action":"sync_database_audit","applyFix":true}
+- Import demo bookings captured on WhatsApp (listed on the WhatsApp Bot page under "New demo bookings from WhatsApp") into Demos. Use this when admin asks to add/import the WhatsApp bookings:
+  {"action":"import_whatsapp_bookings"}
 - Send a WhatsApp message (to a student/teacher by name or by number). Use this when admin asks to message/remind someone on WhatsApp:
   {"action":"send_whatsapp_message","name":"Student or Teacher Name","role":"student|teacher|lead","number":"92300...","message":"Assalamu Alaikum ..."}
 - Multiple operations at once:
@@ -1865,6 +1883,9 @@ export function describeAiAction(action, data) {
     const preview = String(action.message || '').trim().replace(/\s+/g, ' ').slice(0, 90);
     return [`Send WhatsApp message to ${name}${number ? ` (${number})` : ''}${preview ? `: "${preview}${String(action.message || '').trim().length > 90 ? '...' : ''}"` : ''}`];
   }
+  if (action.action === 'import_whatsapp_bookings') {
+    return ['Add new WhatsApp demo bookings (from the WhatsApp Bot page) into Demos'];
+  }
   return [`Run action: ${action.action}`];
 }
 
@@ -2415,6 +2436,15 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
       data,
       summary: `Ready to send WhatsApp message to ${name} (${number}).`,
       sideEffect: { type: 'send_whatsapp', payload: { number, message, name } },
+    };
+  }
+
+  if (action.action === 'import_whatsapp_bookings') {
+    return {
+      ok: true,
+      data,
+      summary: 'Ready to add the new WhatsApp demo bookings into Demos.',
+      sideEffect: { type: 'import_whatsapp_bookings', payload: {} },
     };
   }
 

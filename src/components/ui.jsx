@@ -127,12 +127,12 @@ export function TimeTag({ t, empty = '—', compact = false }) {
   if (!p) return <span className="text-muted">{empty}</span>;
   const g = gmtClock(t);
   return (
-    <span className="inline-flex flex-col leading-tight">
-      <span className="whitespace-nowrap font-medium text-ink">
+    <span className="inline-flex max-w-full flex-col leading-tight">
+      <span className="max-w-full break-words font-medium text-ink">
         {p} <em className="text-[10px] not-italic text-muted">PKT</em>
       </span>
       {!compact && (
-        <small className="whitespace-nowrap text-[10px] text-muted">
+        <small className="max-w-full break-words text-[10px] text-muted">
           {g.label} GMT{g.prevDay ? ' · prev day' : ''}
         </small>
       )}
@@ -393,7 +393,7 @@ export function SortControl({ options = [], sort, onChange, compact = false, cla
 
   return (
     <div
-      className={`inline-flex items-center overflow-hidden rounded-lg border border-line bg-white text-ink ${
+      className={`inline-flex max-w-full items-center overflow-hidden rounded-lg border border-line bg-white text-ink ${
         compact ? 'h-7' : 'h-8'
       } ${className}`}
     >
@@ -410,7 +410,7 @@ export function SortControl({ options = [], sort, onChange, compact = false, cla
           const opt = options.find((o) => o.key === nextKey);
           onChange?.({ key: nextKey, dir: opt?.defaultDir || 'asc' });
         }}
-        className={`h-full cursor-pointer border-0 bg-transparent pl-1.5 pr-2 font-medium text-ink outline-0 ${
+        className={`h-full min-w-0 cursor-pointer border-0 bg-transparent pl-1.5 pr-2 font-medium text-ink outline-0 ${
           compact ? 'text-[11px]' : 'text-xs'
         }`}
       >
@@ -457,15 +457,15 @@ export function SortableTh({
   const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
 
   return (
-    <th aria-sort={ariaSort} className={className}>
+    <th aria-sort={ariaSort} className={`min-w-0 ${className}`}>
       <button
         type="button"
         onClick={() => onSort?.(sortKey, defaultDir)}
-        className={`group inline-flex max-w-full items-center gap-1 text-left uppercase tracking-wider transition hover:text-brand ${
+        className={`group inline-flex max-w-full flex-wrap items-center gap-1 text-left normal-case tracking-normal transition hover:text-brand ${
           active ? 'text-brand' : ''
         } ${align === 'right' ? 'justify-end' : ''}`}
       >
-        <span>{label}</span>
+        <span className="min-w-0 break-words">{label}</span>
         {active ? (
           sort.dir === 'asc' ? (
             <ArrowUp size={12} className="shrink-0 text-brand" />

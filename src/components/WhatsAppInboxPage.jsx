@@ -57,6 +57,34 @@ function jidLabel(jid = '') {
 }
 function isGroup(jid = '') { return String(jid).endsWith('@g.us'); }
 
+function formatPhone(digits) {
+  const d = String(digits || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.startsWith('92') && d.length === 12) return `+92 ${d.slice(2, 5)} ${d.slice(5)}`;
+  if (d.startsWith('0') && d.length === 11) return `0${d.slice(1, 4)} ${d.slice(4)}`;
+  return `+${d}`;
+}
+
+function chatLabel(c) {
+  if (!c) return '';
+  if (c.name) return c.name;
+  const byNumber = formatPhone(c.number);
+  if (byNumber) return byNumber;
+  if (isGroup(c.jid)) return jidLabel(c.jid);
+  return 'WhatsApp user';
+}
+
+function prettyText(m) {
+  const t = String(m?.text || '').trim();
+  if (t && !/^\[[a-z]+\]$/i.test(t)) return t;
+  if (m.type === 'image') return 'Photo';
+  if (m.type === 'audio') return 'Voice message';
+  if (m.type === 'video') return 'Video';
+  if (m.type === 'document') return m.fileName || 'Document';
+  if (m.type === 'sticker') return 'Sticker';
+  return t;
+}
+
 function Avatar({ group = false, size = 'md' }) {
   return (
     <div className={`grid shrink-0 place-items-center rounded-full bg-mint text-brand ${size === 'lg' ? 'size-11' : 'size-10'}`}>
@@ -187,7 +215,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
     if (filter === 'Unread') list = list.filter((c) => c.unread > 0);
     if (filter === 'Groups') list = list.filter((c) => isGroup(c.jid));
     const q = query.trim().toLowerCase();
-    if (q) list = list.filter((c) => (c.name || jidLabel(c.jid)).toLowerCase().includes(q) || String(c.lastText || '').toLowerCase().includes(q));
+    if (q) list = list.filter((c) => chatLabel(c).toLowerCase().includes(q) || String(c.number || '').includes(q) || String(c.lastText || '').toLowerCase().includes(q));
     return list;
   }, [chats, filter, query]);
 
@@ -195,7 +223,9 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [activeJid, messages.length]);
 
-  const targetNumber = activeChat ? jidLabel(activeChat.jid) : '';
+  const targetNumber = activeChat
+    ? (activeChat.number || (String(activeChat.jid).endsWith('@lid') ? activeChat.jid : jidLabel(activeChat.jid)))
+    : '';
 
   const sendText = async () => {
     const text = draft.trim();
@@ -420,7 +450,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                 <div className="p-4"><EmptyState icon={MessageCircle} title="No chats yet" sub="Messages will appear here once WhatsApp is connected and receives a message." /></div>
               ) : filteredChats.map((c) => {
                 const active = activeChat?.jid === c.jid;
-                const label = c.name || jidLabel(c.jid);
+                const label = chatLabel(c);
                 return (
                   <button key={c.jid} type="button" onClick={() => setActiveJid(c.jid)} className={`flex w-full items-center gap-3 border-b border-line/60 px-3 py-3 text-left transition hover:bg-[#f0f2f5] ${active ? 'bg-mint/60' : 'bg-white'}`}>
                     <Avatar group={isGroup(c.jid)} />
@@ -429,8 +459,11 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                         <b className="min-w-0 flex-1 break-words text-[13px] font-semibold text-ink">{label}</b>
                         <span className="ml-auto shrink-0 text-[10px] text-muted">{fmtTime(c.lastTs)}</span>
                       </div>
+                      {c.name && c.number ? (
+                        <div className="text-[10px] text-muted">{formatPhone(c.number)}</div>
+                      ) : null}
                       <div className="mt-0.5 flex items-center gap-2">
-                        <p className="min-w-0 flex-1 break-words text-[11px] text-muted">{c.lastDirection === 'out' ? '✓ ' : ''}{c.lastText || '-'}</p>
+                        <p className="min-w-0 flex-1 break-words text-[11px] text-muted">{c.lastDirection === 'out' ? '✓ ' : ''}{prettyText({ text: c.lastText, type: c.lastType }) || '-'}</p>
                         {c.unread > 0 && <span className="ml-auto grid size-5 shrink-0 place-items-center rounded-full bg-brand text-[10px] font-bold text-white">{c.unread}</span>}
                       </div>
                     </div>
@@ -456,8 +489,8 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                 <div className="flex shrink-0 items-center gap-3 border-b border-line bg-[#f0f2f5] px-4 py-2.5">
                   <Avatar group={isGroup(activeChat.jid)} />
                   <div className="min-w-0 flex-1">
-                    <b className="block break-words text-[13px] font-bold text-ink">{activeChat.name || jidLabel(activeChat.jid)}</b>
-                    <span className="block break-words text-[10px] text-muted">{connected ? 'online' : 'connecting...'} - {isGroup(activeChat.jid) ? 'group' : jidLabel(activeChat.jid)}</span>
+                    <b className="block break-words text-[13px] font-bold text-ink">{chatLabel(activeChat)}</b>
+                    <span className="block break-words text-[10px] text-muted">{connected ? 'online' : 'connecting...'}{isGroup(activeChat.jid) ? ' - group' : activeChat.number ? ` - ${formatPhone(activeChat.number)}` : ''}</span>
                   </div>
                   <button type="button" title="Voice call (opens WhatsApp Web)" onClick={() => startCall('voice')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Phone size={15} /></button>
                   <button type="button" title="Video call (opens WhatsApp Web)" onClick={() => startCall('video')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Video size={15} /></button>
@@ -481,7 +514,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                               <div className="mb-0.5 text-[11px] font-bold text-brand">{m.sender}</div>
                             )}
                             <MessageMedia m={m} />
-                            {m.text && <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[#1f2c24]">{m.text}</p>}
+                            {prettyText(m) && <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[#1f2c24]">{prettyText(m)}</p>}
                             <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
                               {fmtTime(m.ts)} {out && <Ticks status={m.status} />}
                             </div>

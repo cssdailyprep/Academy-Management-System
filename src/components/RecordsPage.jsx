@@ -24,6 +24,7 @@ import {
   UserRound,
   Video,
   Wallet,
+  X,
 } from 'lucide-react';
 import { TABLES, WEEKDAYS, fmtFee, fmtTime, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import {
@@ -959,133 +960,224 @@ export function RecordsPage({
       <div className="grid grid-cols-1 items-start gap-4">
         <Card className="min-w-0 overflow-hidden">
           {/* Filter + Search Bar */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
-            <div className="flex flex-wrap items-center gap-1">
-              {filters.map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setFilter(f)}
-                  className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                    filter === f
-                      ? 'bg-mint text-brand'
-                      : 'text-muted hover:bg-pale hover:text-ink'
-                  }`}
-                >
-                  {f}
-                  {f === 'All' && (
-                    <span className="ml-1.5 text-muted">
-                      ({table === 'students' ? rows.filter((r) => r.status !== 'Follow-up').length : rows.length})
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-col gap-2 border-b border-line px-4 py-2.5">
+            {/* One-line toolbar: status quick filters + date quick filters on
+                the left, teacher / course / sort / search on the right. On
+                narrow screens each group wraps as a block (never sideways). */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1" aria-label={`Filter ${cfg.title.toLowerCase()} by status`}>
+                {filters.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFilter(f)}
+                    aria-pressed={filter === f}
+                    className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                      filter === f
+                        ? 'bg-mint text-brand shadow-xs'
+                        : 'text-muted hover:bg-pale hover:text-ink'
+                    }`}
+                  >
+                    <span className="break-words">{f}</span>
+                    {f === 'All' && (
+                      <span
+                        className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${
+                          filter === 'All' ? 'bg-brand text-white' : 'bg-pale text-muted'
+                        }`}
+                      >
+                        {table === 'students' ? rows.filter((r) => r.status !== 'Follow-up').length : rows.length}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
 
-            {table === 'demos' && (
-              <span className="hidden h-5 w-px bg-line xl:block" aria-hidden="true" />
-            )}
-
-            <div className="ml-auto flex max-sm:ml-0 max-sm:w-full flex-wrap items-center gap-2">
               {table === 'demos' && (
                 <>
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Date</span>
+                  <span className="hidden h-5 w-px shrink-0 bg-line sm:block" aria-hidden="true" />
+                  <div className="flex min-w-0 flex-wrap items-center gap-1" aria-label="Filter demos by date">
+                    <CalendarDays size={13} className="mr-0.5 shrink-0 text-muted" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={() => setActiveDemoDateFilter('')}
+                      aria-pressed={!activeDemoDateFilter}
+                      title="Show demos on all dates"
+                      className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                        !activeDemoDateFilter
+                          ? 'bg-brand text-white shadow-xs'
+                          : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                      }`}
+                    >
+                      <span className="break-words">All dates</span>
+                      <span
+                        className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${
+                          !activeDemoDateFilter ? 'bg-white/20 text-white' : 'bg-pale text-muted'
+                        }`}
+                      >
+                        {demoDateCounts?.All ?? 0}
+                      </span>
+                    </button>
+                    {DEMO_DATE_FILTERS.map((f) => {
+                      const active = activeDemoDateFilter === f.value;
+                      return (
+                        <button
+                          key={f.value}
+                          type="button"
+                          onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
+                          aria-pressed={active}
+                          title={`Show ${f.label.toLowerCase()} demos only — click again for all dates`}
+                          className={`inline-flex shrink-0 max-w-full items-center gap-1.5 break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                            active
+                              ? 'bg-brand text-white shadow-xs'
+                              : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+                          }`}
+                        >
+                          <span className="break-words">{f.label}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${
+                              active ? 'bg-white/20 text-white' : 'bg-pale text-muted'
+                            }`}
+                          >
+                            {demoDateCounts?.[f.value] ?? 0}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center gap-1.5 max-sm:ml-0 max-sm:w-full">
+                {table !== 'zoom' && secondaryOptions.length > 0 && (
+                  <select
+                    value={secondaryFilter}
+                    onChange={(e) => setSecondaryFilter(e.target.value)}
+                    aria-label={table === 'students' || table === 'intake' ? 'Filter by payment' : 'Filter by teacher'}
+                    title={table === 'students' || table === 'intake' ? 'Filter by payment' : 'Filter by teacher'}
+                    className="h-8 w-28 min-w-0 max-w-full rounded-lg border border-line bg-white px-2 text-xs font-medium text-ink outline-0 focus:border-brand-2"
+                  >
+                    {secondaryOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'All'
+                          ? table === 'students' || table === 'intake'
+                            ? 'All payments'
+                            : table === 'zoom'
+                              ? 'All types'
+                              : 'All teachers'
+                          : opt}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {courseOptions.length > 0 && (
+                  <select
+                    value={courseFilter}
+                    onChange={(e) => setCourseFilter(e.target.value)}
+                    aria-label="Filter by course"
+                    title="Filter by course"
+                    className={`h-8 w-28 min-w-0 rounded-lg border border-line bg-white px-2 text-xs font-medium text-ink outline-0 focus:border-brand-2 ${table === 'demos' ? 'max-w-28' : 'max-w-36'}`}
+                  >
+                    {courseOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'All' ? 'All courses' : opt}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <SortControl options={sortCfg.options} sort={sort} onChange={setSort} className="min-w-0 shrink" />
+
+                <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 focus-within:border-brand-2 sm:flex-none lg:w-32 lg:flex-none">
+                  <Search size={14} className="shrink-0 text-muted" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={`Search ${cfg.title.toLowerCase()}…`}
+                    aria-label={`Search ${cfg.title.toLowerCase()}`}
+                    className={`w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted ${table === 'demos' ? 'sm:w-28' : 'sm:w-40'}`}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label="Clear search"
+                      title="Clear search"
+                      className="grid size-5 shrink-0 place-items-center rounded-full text-muted transition hover:bg-white hover:text-brand"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {hasActiveFilters && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="break-words text-[11px] font-semibold text-muted">
+                  Showing {visible.length} of {rows.length}
+                </span>
+                {filter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setFilter('All')}
+                    title="Remove the status filter"
+                    className="inline-flex items-center gap-1 rounded-full bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand transition hover:bg-brand hover:text-white"
+                  >
+                    Status: {filter} <X size={11} />
+                  </button>
+                )}
+                {table === 'demos' && activeDemoDateFilter && (
                   <button
                     type="button"
                     onClick={() => setActiveDemoDateFilter('')}
-                    aria-pressed={!activeDemoDateFilter}
-                    className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                      !activeDemoDateFilter
-                        ? 'bg-brand text-white shadow-xs'
-                        : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-                    }`}
+                    title="Remove the date filter"
+                    className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white"
                   >
-                    All dates ({demoDateCounts?.All ?? 0})
+                    Date: {activeDemoDateFilter} <X size={11} />
                   </button>
-                  {DEMO_DATE_FILTERS.map((f) => {
-                    const active = activeDemoDateFilter === f.value;
-                    return (
-                      <button
-                        key={f.value}
-                        type="button"
-                        onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
-                        aria-pressed={active}
-                        className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
-                          active
-                            ? 'bg-brand text-white shadow-xs'
-                            : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-                        }`}
-                      >
-                        {f.label} ({demoDateCounts?.[f.value] ?? 0})
-                      </button>
-                    );
-                  })}
-                  <span className="hidden h-5 w-px bg-line 2xl:block" aria-hidden="true" />
-                </>
-              )}
-              {table !== 'zoom' && secondaryOptions.length > 0 && (
-                <select
-                  value={secondaryFilter}
-                  onChange={(e) => setSecondaryFilter(e.target.value)}
-                  className="h-8 rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2"
-                >
-                  {secondaryOptions.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt === 'All'
-                        ? table === 'students' || table === 'intake'
-                          ? 'All payments'
-                          : table === 'zoom'
-                            ? 'All types'
-                            : 'All teachers'
-                        : opt}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {courseOptions.length > 0 && (
-                <select
-                  value={courseFilter}
-                  onChange={(e) => setCourseFilter(e.target.value)}
-                  className={`h-8 rounded-lg border border-line bg-white px-2.5 text-xs font-medium text-ink outline-0 focus:border-brand-2 ${table === 'demos' ? 'max-w-[130px]' : 'max-w-[160px]'}`}
-                >
-                  {courseOptions.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt === 'All' ? 'All courses' : opt}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <SortControl options={sortCfg.options} sort={sort} onChange={setSort} />
-
-              {hasActiveFilters && (
+                )}
+                {secondaryFilter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setSecondaryFilter('All')}
+                    title="Remove this filter"
+                    className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-[11px] font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
+                  >
+                    {table === 'students' || table === 'intake' ? 'Payment' : 'Teacher'}: {secondaryFilter} <X size={11} />
+                  </button>
+                )}
+                {courseFilter !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => setCourseFilter('All')}
+                    title="Remove the course filter"
+                    className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-[11px] font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
+                  >
+                    Course: {courseFilter} <X size={11} />
+                  </button>
+                )}
+                {query.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    title="Clear the search"
+                    className="inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 py-0.5 text-[11px] font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
+                  >
+                    Search: “{query.trim()}” <X size={11} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={clearAllFilters}
-                  className="inline-flex h-8 items-center rounded-lg border border-line bg-white px-2.5 text-xs font-semibold text-muted transition hover:border-brand/30 hover:text-brand"
                   aria-label="Clear all filters"
                   title="Clear all filters"
+                  className="text-[11px] font-semibold text-brand underline-offset-2 hover:underline"
                 >
-                  Clear filters
+                  Clear all
                 </button>
-              )}
-
-              <div className="flex h-8 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 sm:flex-none">
-                <Search size={14} className="text-muted" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={`Search ${cfg.title.toLowerCase()}…`}
-                  className={`w-full border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted ${table === 'demos' ? 'sm:w-32' : 'sm:w-44'}`}
-                />
               </div>
-              {table === 'demos' && (
-                <span className="hidden break-words text-[11px] text-muted min-[1800px]:inline">
-                  The copied link opens with this view — no sign-in needed.
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Bulk Action Bar */}
