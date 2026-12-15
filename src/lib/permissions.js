@@ -133,6 +133,13 @@ export const TABLE_PERMISSION_MAP = {
 // listed here stay visible to every signed-in member (read-only where the
 // role lacks the matching write permission). Signed-out/Preview visitors only
 // ever get the limited preview pages — never finance, staff or settings.
+//
+// Read-only viewers (Viewer role, signed-out/Preview, or any signed-in
+// member with no write permission at all) must NEVER see Course details,
+// Payment Details, or Lead Messages — neither the pages/nav nor course,
+// fee-plan or lead-message content anywhere else in the app. Courses is
+// therefore gated on the `students` permission (course management), not
+// merely "any write", so Attendance/Teacher logins don't see it either.
 export const PAGE_PERMISSION_MAP = {
   'Teacher Payouts': 'finance',
   'Payment Details': 'finance',
@@ -144,7 +151,7 @@ export const PAGE_PERMISSION_MAP = {
   'WhatsApp Bot': 'messaging',
   'Zoom Meetings': 'teachers',
   'Zoom Accounts': 'teachers',
-  Courses: '__anyWrite',
+  Courses: 'students',
 };
 
 // AI action -> permission key(s) required to execute it. The SYB Agent (and
@@ -359,10 +366,31 @@ export function blockedAiActions(member, action, hasCloudAuth = false) {
     });
 }
 
+/**
+ * Is this member effectively read-only? True for signed-out/Preview
+ * visitors, the Viewer role, disabled/invited members, and any signed-in
+ * member whose role/custom permissions grant no write capability at all.
+ * Read-only members must not see Course details, Payment Details or Lead
+ * Messages anywhere (pages, dashboard cards, palette, record actions,
+ * hover previews, or the AI snapshot/prompt).
+ */
+export function isReadOnlyMember(member, hasCloudAuth = false) {
+  if (!member) return true;
+  if (!hasCloudAuth) return false; // Local-only mode has no account system.
+  return !canEditData(member, hasCloudAuth);
+}
+
 /** Can the member see this app page? (Nav/page-body visibility gate.) */
 export function canMemberViewPage(member, page, hasCloudAuth = false) {
   const key = PAGE_PERMISSION_MAP[page];
   if (!key) return true;
+  // Courses / Payment Details / Lead Messages are never shown read-only.
+  if (
+    (page === 'Courses' || page === 'Payment Details' || page === 'Lead Messages') &&
+    isReadOnlyMember(member, hasCloudAuth)
+  ) {
+    return false;
+  }
   if (key === '__admin') return canManageStaff(member);
   if (key === '__anyWrite') return canEditData(member, hasCloudAuth);
   return hasMemberPermission(member, key, hasCloudAuth);

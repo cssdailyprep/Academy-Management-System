@@ -101,7 +101,7 @@ import {
   upsertRecord,
 } from './lib/syncEngine.js';
 import { getMergedCourseCatalog } from './lib/courses.js';
-import { deepEqual, describeAcademyData, mergeAcademyData, summarizeDifference } from './lib/syncMerge.js';
+import { deepEqual, mergeAcademyData } from './lib/syncMerge.js';
 import {
   executeAiAction,
   extractZoomAccountsFromText,
@@ -170,6 +170,7 @@ import {
   canRemoveMember,
   canViewAllHistories,
   hasMemberPermission,
+  isReadOnlyMember,
   permissionLabel,
   resolveMember,
 } from './lib/permissions.js';
@@ -267,66 +268,19 @@ async function copyToClipboard(text) {
 
 // Horoscope-free view-only shell used for signed-out demo links. It must
 // never offer editing: every control here is read-only by construction.
-// Plain-language connection banner. The academy admin must always be able
-// to tell whether work is going to the shared database or staying on this
-// device only - the previous UI hid that behind a small sidebar dot.
+// Plain-language connection banner. The shared database is the single
+// source of truth, so this banner never asks the admin to pick between
+// copies: it only reports connection problems (device-only mode, or a
+// change that could not be saved online yet and will be retried).
 function SyncStatusBanner({
   backendAvailable,
   authReady,
   signedIn,
   sync,
   cloudError,
-  decision,
   onRetry,
-  onResolve,
   onDownloadLocal,
 }) {
-  if (decision) {
-    const onlineSaved = decision.remoteUpdatedAt ? new Date(decision.remoteUpdatedAt).toLocaleString() : '';
-    const diff = summarizeDifference(decision.local, decision.remote);
-    return (
-      <div className="mb-4 rounded-xl border border-brand/30 bg-mint/40 px-4 py-3 text-xs text-ink">
-        <b className="block text-sm font-semibold">Two different copies of the academy data were found</b>
-        <p className="mt-1 leading-relaxed text-muted">
-          This device has {describeAcademyData(decision.local)}. The shared database has{' '}
-          {describeAcademyData(decision.remote)}
-          {onlineSaved ? ` (last saved ${onlineSaved})` : ''}. Choose the copy that holds your
-          latest work - the other one is downloaded as a backup file first, so nothing is lost.
-        </p>
-        <div className="mt-1.5 grid gap-0.5 text-[11px] text-muted">
-          {diff.localOnly.length > 0 && <span>Only on this device: {diff.localOnly.join(', ')}</span>}
-          {diff.remoteOnly.length > 0 && <span>Only online: {diff.remoteOnly.join(', ')}</span>}
-          {diff.changed.length > 0 && <span>Changed on both sides: {diff.changed.join(', ')}</span>}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onResolve('device')}
-            className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white"
-          >
-            Use this device’s data
-            <span className="ml-1 font-normal text-white/75">(send it online)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onResolve('online')}
-            className="rounded-lg border border-brand/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-brand"
-          >
-            Use online data
-            <span className="ml-1 font-normal text-brand/60">(keep the shared copy)</span>
-          </button>
-          <button
-            type="button"
-            onClick={onDownloadLocal}
-            className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-brand underline decoration-brand/30 underline-offset-2"
-          >
-            Download this device’s copy first
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   if (authReady && !backendAvailable) {
     return (
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">
@@ -913,7 +867,6 @@ function App() {
   const cloudBaseRef = useRef(null); // last shared copy this device knew: { payload, updatedAt }
   const cloudWritableRef = useRef(false); // uploads only after a verified cloud load
   const [cloudWritable, setCloudWritable] = useState(false);
-  const [syncDecision, setSyncDecision] = useState(null); // local + online copies differ, admin choice needed
   const [cloudError, setCloudError] = useState('');
   const cloudLoadingRef = useRef(false);
   const saveChainRef = useRef(Promise.resolve());
@@ -1042,9 +995,11 @@ function App() {
     return saveChainRef.current;
   };
 
-  // Load the shared copy without ever discarding work that exists only on
-  // this device. A failed read keeps everything local and retries; a device
-  // with no common base asks the admin instead of guessing.
+  // Load the shared copy. The shared database is the single source of
+  // truth: a failed read keeps this device's view and retries, and when
+  // this device has no common base with the shared copy, the shared copy
+  // wins automatically (the device-only copy is downloaded as a backup
+  // file first, never uploaded over the shared data).
   const loadCloud = async () => {
     const client = backendRef.current;
     const user = authUserRef.current;
@@ -1144,12 +1099,22 @@ function App() {
         return;
       }
 
-      // No common base and real data on both sides: only the admin can say
-      // which copy they meant to keep. Nothing is discarded while waiting,
-      // and no base is stored yet so a reload asks again instead of guessing.
-      markCloudWritable(false);
-      setSyncDecision({ local, remote, remoteUpdatedAt: sharedUpdatedAt });
-      setSync('Waiting for your choice');
+      // No common base and real data on both sides: the shared database
+      // is the single source of truth, so it wins automatically. The
+      // copy that exists only on this device is downloaded as a backup
+      // file first (never sent online over the shared data), then this
+      // device shows the shared copy and saves against it from now on.
+      console.warn(
+        '[SYB sync] No common base with the shared database; using the shared copy. Device-only copy downloaded as a backup file.'
+      );
+      downloadAcademyBackup(local, 'device-copy');
+      rememberCloudBase(remote, sharedUpdatedAt);
+      setData(remote);
+      setSync('All changes saved');
+      setToast(
+        'This device now shows the shared academy data. The copy that was only on this device was downloaded as a backup file.',
+        { kind: 'info' }
+      );
     } catch (err) {
       markCloudWritable(false);
       setSync('Could not load');
@@ -1161,29 +1126,6 @@ function App() {
     }
   };
   loadCloudRef.current = loadCloud;
-
-  const resolveSyncDecision = (choice) => {
-    const decision = syncDecision;
-    if (!decision) return;
-    setSyncDecision(null);
-    rememberCloudBase(decision.remote, decision.remoteUpdatedAt);
-    markCloudWritable(true);
-    if (choice === 'device') {
-      // Keep a file of the online copy before this device replaces it online.
-      downloadAcademyBackup(decision.remote, 'online-copy');
-      setSync('Saving…');
-      setToast('Keeping this device’s academy data and sending it online.', { kind: 'info' });
-      void queueCloudSave(dataRef.current);
-    } else {
-      downloadAcademyBackup(dataRef.current, 'device-copy');
-      setData(hydrateAndRepairData(decision.remote));
-      setSync('All changes saved');
-      setToast('Loaded the online academy data. This device’s copy was downloaded as a backup file.', {
-        kind: 'info',
-      });
-    }
-  };
-
 
   // Persist locally on every data update
   useEffect(() => {
@@ -1276,7 +1218,6 @@ function App() {
     if (!user) {
       loadedUserIdRef.current = '';
       markCloudWritable(false);
-      setSyncDecision(null);
       setStore((s) => ({ ...s, mode: 'local' }));
       setSync('Offline mode');
       return;
@@ -1289,7 +1230,7 @@ function App() {
 
   // Debounced Cloud Save
   useEffect(() => {
-    if (!backend || !authState.user || !cloudLoaded || !cloudWritable || syncDecision) return undefined;
+    if (!backend || !authState.user || !cloudLoaded || !cloudWritable) return undefined;
     const base = cloudBaseRef.current;
     if (base && deepEqual(data, base.payload)) {
       setSync('All changes saved');
@@ -1302,7 +1243,7 @@ function App() {
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [data, backend, authState.user, cloudLoaded, cloudWritable, syncDecision]);
+  }, [data, backend, authState.user, cloudLoaded, cloudWritable]);
 
   // Supabase Realtime Multi-User Listener
   useEffect(() => {
@@ -1314,7 +1255,7 @@ function App() {
         { event: '*', schema: 'public', table: 'academy_state', filter: 'id=eq.main' },
         (payload) => {
           if (Date.now() - lastSavedAtRef.current < 2000) return;
-          if (!cloudWritableRef.current) return; // waiting for the admin's choice
+          if (!cloudWritableRef.current) return; // shared copy not verified on this device yet
           const remoteRaw = payload?.new?.payload;
           if (!remoteRaw || (remoteRaw.version || 1) < 3) return;
           const remote = hydrateAndRepairData(remoteRaw);
@@ -3969,7 +3910,9 @@ function App() {
       }
     }
 
-    const allPages = nav.flatMap(([, list]) => list.map(([label]) => label));
+    const allPages = nav
+      .flatMap(([, list]) => list.map(([label]) => label))
+      .filter((label) => canMemberViewPage(member, label, hasCloudAuth));
     for (const p of allPages) {
       if (!q || p.toLowerCase().includes(q)) {
         items.push({
@@ -3982,7 +3925,8 @@ function App() {
       }
     }
 
-    if (q) {
+    // Read-only viewers never see course details in search/palette results.
+    if (q && canMemberViewPage(member, 'Courses', hasCloudAuth)) {
       for (const c of mergedCourses.courses) {
         if (
           c.title.toLowerCase().includes(q) ||
@@ -4661,13 +4605,11 @@ function App() {
             signedIn={Boolean(authState.user)}
             sync={sync}
             cloudError={cloudError}
-            decision={syncDecision}
             onRetry={() => {
               retryCountRef.current = 0;
               if (!cloudWritableRef.current) void loadCloud();
               else void queueCloudSave(dataRef.current);
             }}
-            onResolve={resolveSyncDecision}
             onDownloadLocal={() => downloadAcademyBackup(data, 'device-copy')}
           />
           <PageIssueBanner
@@ -4771,7 +4713,7 @@ function App() {
             />
           )}
 
-          {page === 'Courses' && canEdit && (
+          {page === 'Courses' && !isReadOnlyMember(member, hasCloudAuth) && hasMemberPermission(member, 'students', hasCloudAuth) && (
             <CoursesPage
               data={data}
               go={go}
@@ -4785,11 +4727,11 @@ function App() {
             />
           )}
 
-          {page === 'Payment Details' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
+          {page === 'Payment Details' && !isReadOnlyMember(member, hasCloudAuth) && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <PaymentDetailsPage data={data} onNotify={setToast} askPrompt={askPrompt} />
           )}
 
-          {page === 'Lead Messages' && hasMemberPermission(member, 'admissions', hasCloudAuth) && (
+          {page === 'Lead Messages' && !isReadOnlyMember(member, hasCloudAuth) && hasMemberPermission(member, 'admissions', hasCloudAuth) && (
             <LeadMessagesPage data={data} onNotify={setToast} askPrompt={askPrompt} go={go} />
           )}
 

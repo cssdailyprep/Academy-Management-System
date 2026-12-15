@@ -88,6 +88,8 @@ export function OverviewPage({
   const { canEdit, can } = usePermissions();
   const canAttendance = can ? can('attendance') : canEdit;
   const canFinance = can ? can('finance') : canEdit;
+  // Course catalog/details are never shown to read-only viewers.
+  const canCourses = can ? can('students') : canEdit;
   const today = todayISO();
   const nextWeek = shiftDate(today, 7);
   const greeting = getGreetingPKT();
@@ -711,7 +713,7 @@ export function OverviewPage({
                   sub: 'View curriculum details & send on WhatsApp',
                   onClick: () => go('Courses'),
                 },
-              ].filter((item) => (canAttendance && item.title === 'Mark attendance') || (canEdit && item.title === 'Browse & share courses')).map((item) => {
+              ].filter((item) => (canAttendance && item.title === 'Mark attendance') || (canCourses && item.title === 'Browse & share courses')).map((item) => {
                 const Icon = item.icon;
                 return (
                   <button

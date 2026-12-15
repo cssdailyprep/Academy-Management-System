@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { GraduationCap, UserRound, Video } from 'lucide-react';
 import { fmtFee, normalize, pktClock, prettyDate } from '../lib/constants.js';
 import { formatWeeklyHours, getTeacherWeeklyHours } from '../lib/syncEngine.js';
+import { usePermissions } from '../lib/permissions.js';
 import { Badge } from './ui.jsx';
 
 /**
@@ -57,7 +58,7 @@ function timeText(t) {
 }
 
 /** Short fact rows shown in the hover preview card. */
-export function entityPreviewRows(kind, rec, data) {
+export function entityPreviewRows(kind, rec, data, { hideCommercial = false } = {}) {
   if (!rec) return [];
   const rows = [];
   const push = (label, value) => {
@@ -86,7 +87,8 @@ export function entityPreviewRows(kind, rec, data) {
 
   // student / demo share most fields
   push('Age', ageText(rec));
-  push('Course', rec.course);
+  // Read-only viewers never see course or payment/fee details in previews.
+  if (!hideCommercial) push('Course', rec.course);
   push('Teacher', rec.teacher || rec.backup1);
   if (kind === 'demo') {
     push('Teacher 2', rec.backup2);
@@ -95,13 +97,15 @@ export function entityPreviewRows(kind, rec, data) {
       'Demo',
       [rec.date ? prettyDate(rec.date) : '', timeText(rec.time)].filter(Boolean).join(' · ')
     );
-  } else {
+  } else if (!hideCommercial) {
     push('Plan', [rec.plan, rec.days].filter(Boolean).join(' · '));
     push('Class time', timeText(rec.time));
     push('Joined', rec.joined ? prettyDate(rec.joined) : '');
   }
   push('Phone', rec.whatsapp || rec.contact);
-  push('Payment', rec.payment ? (rec.fee ? `${rec.payment} · ${fmtFee(rec.fee)}` : rec.payment) : '');
+  if (!hideCommercial) {
+    push('Payment', rec.payment ? (rec.fee ? `${rec.payment} · ${fmtFee(rec.fee)}` : rec.payment) : '');
+  }
   return rows;
 }
 
@@ -126,6 +130,10 @@ export function EntityHover({
   const anchorRef = useRef(null);
   const timerRef = useRef(null);
   const closeTimerRef = useRef(null);
+  const { can, canEdit } = usePermissions();
+  const canStudents = can ? can('students') : canEdit;
+  const canFinanceHover = can ? can('finance') : canEdit;
+  const hideCommercial = !canStudents || !canFinanceHover || !canEdit;
 
   const clearTimers = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -182,7 +190,7 @@ export function EntityHover({
   const Tag = as === 'button' ? 'button' : 'span';
   const meta = KIND_META[kind] || KIND_META.student;
   const Icon = meta.icon;
-  const rows = entityPreviewRows(kind, record, data);
+  const rows = entityPreviewRows(kind, record, data, { hideCommercial });
   const status = record?.status || (kind === 'demo' ? 'Scheduled' : '');
   const canOpen = Boolean(onOpen && record);
   const isTouchOnly = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;

@@ -222,6 +222,17 @@ function compactSnapshotValue(value) {
 export function aiDataSnapshot(data, context = {}) {
   const today = todayISO();
   const cap = (arr, limit = 80) => (Array.isArray(arr) ? arr.slice(0, limit) : []);
+  // Read-only viewers (Viewer role / signed-out / no write permission) must
+  // never receive Course details, Payment Details, or Lead Messages content
+  // in the snapshot either — the prompt text below mirrors these flags.
+  const memberPermsForSnapshot =
+    context.memberPermissions && typeof context.memberPermissions === 'object'
+      ? context.memberPermissions
+      : null;
+  const snapshotCanWrite = context.canEdit !== false;
+  const hideCoursesInSnapshot = !snapshotCanWrite || (memberPermsForSnapshot ? !memberPermsForSnapshot.students : false);
+  const hidePaymentInSnapshot = !snapshotCanWrite || (memberPermsForSnapshot ? !memberPermsForSnapshot.finance : false);
+  const hideLeadMessagesInSnapshot = !snapshotCanWrite || (memberPermsForSnapshot ? !memberPermsForSnapshot.admissions : false);
   const pending = getPendingAttendance(data, today);
   const overdue = getOverdueSessions(data, today);
   const todayList = getDaySessions(today, data);
@@ -444,23 +455,25 @@ export function aiDataSnapshot(data, context = {}) {
       demoId,
       notes,
     })),
-    leadMessages: {
-      page: 'Lead Messages',
-      newLeadsAwaitingMessage: getNewLeads(data).slice(0, 20).map(({ id, name, course, source, whatsapp, contact }) => ({
-        id,
-        name,
-        course,
-        source,
-        hasWhatsAppNumber: Boolean(String(whatsapp || contact || '').trim()),
-      })),
-      sections: LEAD_MESSAGE_SECTIONS.map(({ key, label }) => ({ key, label })),
-      templates: {
-        greeting: leadSectionText('greeting'),
-        courses: leadSectionText('courses'),
-        demo: leadSectionText('demo'),
-        payment: leadSectionText('payment'),
-      },
-    },
+    leadMessages: hideLeadMessagesInSnapshot
+      ? null
+      : {
+          page: 'Lead Messages',
+          newLeadsAwaitingMessage: getNewLeads(data).slice(0, 20).map(({ id, name, course, source, whatsapp, contact }) => ({
+            id,
+            name,
+            course,
+            source,
+            hasWhatsAppNumber: Boolean(String(whatsapp || contact || '').trim()),
+          })),
+          sections: LEAD_MESSAGE_SECTIONS.map(({ key, label }) => ({ key, label })),
+          templates: {
+            greeting: leadSectionText('greeting'),
+            courses: leadSectionText('courses'),
+            demo: leadSectionText('demo'),
+            payment: leadSectionText('payment'),
+          },
+        },
     studentLinks: cap(getEffectiveStudentLinks(data), 60).map(({ id, title, url, category, notes, isDefault }) => ({
       id,
       title,
@@ -559,7 +572,9 @@ export function aiDataSnapshot(data, context = {}) {
         makeupForDate: x.coverupSession.makeupForDate,
       })),
     },
-    courseCatalog: catalog.categories.map((category) => ({
+    courseCatalog: hideCoursesInSnapshot
+      ? null
+      : catalog.categories.map((category) => ({
       program: category.name,
       description: category.badge,
       courses: category.courses.map((course) => {
@@ -635,6 +650,12 @@ export function buildSystemPrompt(data, context = {}) {
   const allowedPermLabels = memberPerms
     ? Object.keys(memberPerms).filter((k) => memberPerms[k]).map((k) => permissionLabel(k))
     : [];
+  // Read-only viewers must never see Course details, Payment Details, or
+  // Lead Messages — including in this prompt text (fee plans, bank details,
+  // course catalog names, lead templates stay out entirely).
+  const hideCourses = !canWrite || (memberPerms ? !memberPerms.students : false);
+  const hidePayment = !canWrite || (memberPerms ? !memberPerms.finance : false);
+  const hideLeadMessages = !canWrite || (memberPerms ? !memberPerms.admissions : false);
   const accessNote = memberPerms
     ? canWrite
       ? `SIGNED-IN ROLE ACCESS: The signed-in user is a ${context.memberRole || 'team member'}. They may only perform actions covered by these permissions: ${allowedPermLabels.length ? allowedPermLabels.join(', ') : 'none (view-only)'}. NEVER emit an academy-action block for anything outside this list (including delete_record/delete_course unless Delete Records is listed, finance/payment actions unless Fees & Teacher Payouts is listed, and WhatsApp/Zoom actions unless their permission is listed). If asked for a change outside their access, politely say their role does not allow it and an Admin can help — do not prepare the change.`
@@ -672,11 +693,11 @@ RESPONSE STYLE (CRITICAL):
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
 - DEMO DATE FILTERS & VIEW-ONLY LINKS: The Demos page has instant Today (demo date = today PKT), Tomorrow (demo date = tomorrow PKT), and Upcoming (demo date after today) filters - answer from snapshot demoViews/demoDateFilterCounts and always name the students. When the admin asks for a copyable/demo view link for today, tomorrow, or upcoming demos, use the share_demo_view action below: it copies a link that opens the Demos page with the same status/date/search filters and works signed-out in view-only mode (no login needed, nothing editable). Never invent a demo link in prose; if the action cannot run the browser will say so clearly.
-- LEAD MESSAGES (NEW LEADS ON WHATSAPP): The Lead Messages page (sidebar, under Admissions & Students, admissions access only) holds ready WhatsApp copy-paste parts for new leads — greeting, course info, free-demo booking details, and payment info (monthly fee plans). Snapshot leadMessages lists new leads awaiting a first message (newLeadsAwaitingMessage) and the exact template texts (templates) — always name the lead properly when mentioning them. When the admin asks you to message a new lead, prepare the intro message, or copy/send the course or fee info for a lead, use prepare_lead_message with that lead's leadId or exact name and the parts to include (all four parts by default; set a part to false to leave it out, e.g. fees only or no fees). Never invent different course or fee wording — the action builds the message from the snapshot templates. If the named lead cannot be found, say so clearly instead of claiming the message is ready.
+- ${hideLeadMessages ? 'LEAD MESSAGES HIDDEN: This signed-in role does not have Leads, Demos & Follow-ups access, so Lead Messages content (new-lead lists and message templates) is hidden from you. NEVER mention, quote or prepare lead messages, course info or fee info for leads; if asked, politely say their role does not include Lead Messages and an Admin with admissions access can help.' : 'LEAD MESSAGES (NEW LEADS ON WHATSAPP): The Lead Messages page (sidebar, under Admissions & Students, admissions access only) holds ready WhatsApp copy-paste parts for new leads — greeting, course info, free-demo booking details, and payment info (monthly fee plans). Snapshot leadMessages lists new leads awaiting a first message (newLeadsAwaitingMessage) and the exact template texts (templates) — always name the lead properly when mentioning them. When the admin asks you to message a new lead, prepare the intro message, or copy/send the course or fee info for a lead, use prepare_lead_message with that lead\'s leadId or exact name and the parts to include (all four parts by default; set a part to false to leave it out, e.g. fees only or no fees). Never invent different course or fee wording — the action builds the message from the snapshot templates. If the named lead cannot be found, say so clearly instead of claiming the message is ready.'}
 - STUDENT GAME LINKS: The Student Links page (sidebar) holds the game and practice links (for example Wordwall games) staff send to students — snapshot studentLinks lists every saved link with its title, URL, and group (Games, Practice, Quiz, Reading, Quran, Other), including the starter links shown until staff save their own list. When the admin asks for a game/practice link to send to a student, answer from studentLinks only (never invent or rewrite a URL), always name the student properly, and use share_student_link to copy the ready message. Adding a new link with add_student_link and removing one with delete_student_link need Attendance & Timetable access; if the asked-for link cannot be found, say so clearly instead of claiming it is ready.
 - FOLLOW-UPS & PAYMENT GATE RULE: Committed or post-demo students who have NOT paid yet (payment not Paid or Free) must NEVER be placed into active Enrolled Students (so missing teacher/timing/timetable tasks are not created for unpaid leads). Keep them in Follow-ups (status "Follow-up") until payment is confirmed as Paid or Free, then promote via confirm_payment_and_enroll.
-- PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
-- COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
+- ${hidePayment ? 'PAYMENT DETAILS HIDDEN: This signed-in role does not have Fees & Teacher Payouts access, so fee plans and bank/payment details are hidden from you. NEVER mention, quote or copy fee amounts, fee plans or bank details. If asked for payment details, politely say their role does not include Payment Details and an Admin can help. (The sync rule below still applies.)' : `PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}.`} Every update or deletion synchronously updates all linked tables and tasks. SINGLE SOURCE OF TRUTH: the shared database is the one master copy for the whole academy — every device works on it, and this browser's saved copy is only a short-term working view. If the admin mentions different data on another device/login, records disagreeing between devices, or asks which copy is right: the shared database always wins; tell them to sign in / refresh so this device loads the shared copy, and never tell them to keep or send a device-only copy online, and never ask them to choose between copies.
+- ${hideCourses ? 'COURSE DETAILS HIDDEN: This signed-in role does not have Students & Courses access, so the course catalog and course details are hidden from you. NEVER list, describe or copy course names/details/highlights, and never prepare course messages. If asked about courses, politely say their role does not include course details and an Admin can help. You may still mention a record\'s own course label when summarizing that record.' : `COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).`}
 - FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads (including each teacher's weeklyHours/weeklyHoursLabel — only suggest teachers whose saved hours for that weekday cover the full 1-hour window, and never on their day off), slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
 - TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked kin bachon ko teacher parha raha hai / teacher's students / teacher's classes, answer from that synced list and always name students properly. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
 - HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
@@ -1691,6 +1712,24 @@ export function describeAiAction(action, data) {
       } — ready to paste, nothing is sent`,
     ];
   }
+  if (action.action === 'add_student_link') {
+    return [
+      `Add student link "${String(action.title || '').trim() || 'Untitled link'}" (${String(action.url || action.link || '').trim() || 'no link given'})${action.category ? ` in ${action.category}` : ''}`,
+    ];
+  }
+  if (action.action === 'share_student_link') {
+    const link = findStudentLink(data, action);
+    const studentName = String(action.studentName || action.name || '').trim();
+    return [
+      `Copy the student link "${link?.title || String(action.title || '').trim() || 'selected link'}"${
+        studentName ? ` ready to send to ${studentName}` : ''
+      } — nothing is sent`,
+    ];
+  }
+  if (action.action === 'delete_student_link') {
+    const link = findStudentLink(data, action);
+    return [`Remove student link "${link?.title || String(action.title || '').trim() || 'selected link'}"`];
+  }
   if (action.action === 'mark_attendance') {
     const sess = resolveSessionTarget(data, action);
     const target = sess?.name || action.studentName || 'selected class';
@@ -2040,6 +2079,56 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
         type: 'copy_lead_message',
         payload: { leadId: lead?.id || '', name: recipientName || lead?.name || '', text },
       },
+    };
+  }
+
+  if (action.action === 'add_student_link') {
+    const res = upsertStudentLink(data, {
+      title: action.title,
+      url: action.url || action.link,
+      category: action.category,
+      notes: action.notes,
+    });
+    if (!res.ok) return { ok: false, data, summary: res.error };
+    return {
+      ok: true,
+      data: res.data,
+      summary: `Added student link "${res.link.title}" (${res.link.url}). It is saved on the Student Links page for the whole team.`,
+    };
+  }
+
+  if (action.action === 'share_student_link') {
+    const link = findStudentLink(data, action);
+    if (!link) {
+      const asked = String(action.title || action.name || action.url || action.link || '').trim();
+      return {
+        ok: false,
+        data,
+        summary: asked
+          ? `Could not find a saved student link for "${asked}". Check the exact title on the Student Links page — I will not invent a link.`
+          : 'No student link was selected, so nothing was copied. Pick a saved link on the Student Links page.',
+      };
+    }
+    const studentName = String(action.studentName || '').trim();
+    const text = buildStudentLinkShareText(link, { studentName });
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy "${link.title}"${studentName ? ` for ${studentName}` : ''} — paste it into the student's WhatsApp chat. Nothing is sent automatically.`,
+      sideEffect: {
+        type: 'copy_student_link',
+        payload: { linkId: link.id, title: link.title, url: link.url, studentName, text },
+      },
+    };
+  }
+
+  if (action.action === 'delete_student_link') {
+    const res = deleteStudentLink(data, action.linkId || action.id || action.title || action.url || action.link || '');
+    if (!res.ok) return { ok: false, data, summary: res.error };
+    return {
+      ok: true,
+      data: res.data,
+      summary: `Removed student link "${res.removedTitle}".`,
     };
   }
 

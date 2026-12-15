@@ -851,13 +851,15 @@ export function FollowUpsPage({
                         <UserCheck size={14} /> Confirm Payment &amp; Enroll
                       </Button>
                     )}
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => copyShareInfo(item)}
-                    >
-                      <Copy size={14} /> Copy Payment Info
-                    </Button>
+                    {canFinance && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => copyShareInfo(item)}
+                      >
+                        <Copy size={14} /> Copy Payment Info
+                      </Button>
+                    )}
                     {whatsappHref(item.whatsapp || item.contact) && (
                       <a
                         href={whatsappHref(item.whatsapp || item.contact)}
