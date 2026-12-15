@@ -240,7 +240,7 @@ export function EntityHover({
                 <Icon size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <b className="block truncate font-display text-sm font-bold text-ink">{displayName}</b>
+                <b className="block break-words font-display text-sm font-bold text-ink">{displayName}</b>
                 <span className="block text-[11px] text-muted">{meta.label}</span>
               </span>
               {status && (
@@ -254,7 +254,7 @@ export function EntityHover({
                 {rows.map((r) => (
                   <div key={r.label} className="flex items-baseline justify-between gap-3 text-xs">
                     <span className="shrink-0 text-muted">{r.label}</span>
-                    <span className="min-w-0 truncate text-right font-medium text-ink" title={r.value}>
+                    <span className="min-w-0 flex-1 break-words text-right font-medium text-ink">
                       {r.value}
                     </span>
                   </div>

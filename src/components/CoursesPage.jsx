@@ -1117,7 +1117,7 @@ export function CoursesPage({
                         <span className="block font-display text-sm font-bold tracking-tight text-ink">
                           {category.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs text-muted">
+                        <span className="mt-0.5 block break-words text-xs text-muted">
                           {category.badge}
                         </span>
                       </span>

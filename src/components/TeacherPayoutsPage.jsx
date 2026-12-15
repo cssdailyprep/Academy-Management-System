@@ -104,7 +104,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               <div key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <b className="truncate font-semibold text-ink">
+                    <b className="min-w-0 break-words font-semibold text-ink">
                       {go ? (
                         <button
                           type="button"
@@ -154,7 +154,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
             {row.notConductedList.map((s) => (
               <div key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                 <div className="min-w-0">
-                  <b className="block truncate font-semibold text-ink">
+                  <b className="block break-words font-semibold text-ink">
                     {go ? (
                       <button
                         type="button"
@@ -205,12 +205,12 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               <div key={d.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <b className="truncate font-semibold text-ink">
+                    <b className="min-w-0 break-words font-semibold text-ink">
                       {go ? (
                         <button
                           type="button"
                           onClick={() => openDemo(d)}
-                          className="text-left underline-offset-2 hover:text-brand hover:underline"
+                          className="break-words text-left underline-offset-2 hover:text-brand hover:underline"
                         >
                           {d.name}
                         </button>
@@ -399,16 +399,19 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                 return (
                   <div key={row.id} className="p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         {go ? (
-                          <span className="text-sm font-bold text-ink" onClick={(e) => e.stopPropagation()}>
+                          <span className="block break-words text-sm font-bold text-ink" onClick={(e) => e.stopPropagation()}>
                             <EntityHover kind="teacher" name={row.name} teacherId={row.teacherObj?.id || row.id} data={data} onOpen={onOpenQuickView || (() => openTeacher(row))}>
                               {row.name}
                             </EntityHover>
                           </span>
                         ) : (
-                          <b className="text-sm font-bold text-ink">{row.name}</b>
+                          <b className="block break-words text-sm font-bold text-ink">{row.name}</b>
                         )}
+                        {row.teacherObj?.subjects ? (
+                          <div className="mt-0.5 break-words text-[11px] text-muted">{row.teacherObj.subjects}</div>
+                        ) : null}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <Badge status={row.status}>{row.status}</Badge>
                           {row.punctualityRate != null && (
@@ -468,29 +471,32 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                     return (
                       <React.Fragment key={row.id}>
                         <tr className="hover:bg-pale/50">
-                          <td className="px-4 py-3">
+                          <td className="max-w-0 px-4 py-3">
                             {go ? (
-                              <span className="font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
+                              <span className="block min-w-0 break-words font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
                                 <EntityHover kind="teacher" name={row.name} teacherId={row.teacherObj?.id || row.id} data={data} onOpen={onOpenQuickView || (() => openTeacher(row))}>
                                   {row.name}
                                 </EntityHover>
                               </span>
                             ) : (
-                              <b className="font-semibold text-ink">{row.name}</b>
+                              <b className="block break-words font-semibold text-ink">{row.name}</b>
                             )}
+                            {row.teacherObj?.subjects ? (
+                              <div className="mt-0.5 break-words text-[10px] text-muted">{row.teacherObj.subjects}</div>
+                            ) : null}
                             {row.teacherObj?.id && (
-                              <div className="text-[10px] text-muted">{row.teacherObj.id}</div>
+                              <div className="break-all text-[10px] text-muted">{row.teacherObj.id}</div>
                             )}
                           </td>
                           <td className="px-4 py-3">
                             <Badge status={row.status}>{row.status}</Badge>
                           </td>
                           <td className="px-4 py-3">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2">
                               <b className="font-display text-base font-bold text-brand">
                                 {row.payableClasses}
                               </b>
-                              <span className="text-[11px] text-muted">
+                              <span className="break-words text-[11px] text-muted">
                                 ({row.conductedRegular} reg · {row.conductedCoverup} cov)
                               </span>
                             </div>
@@ -498,16 +504,16 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
                           <td className="px-4 py-3">
                             <b className="font-semibold text-ink">{row.notConductedMarked}</b>
                             {row.teacherPresentButNotConducted > 0 && (
-                              <div className="text-[10px] text-gold">
+                              <div className="break-words text-[10px] text-gold">
                                 {row.teacherPresentButNotConducted} teacher present only
                               </div>
                             )}
                           </td>
                           <td className="px-4 py-3">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2">
                               <b className="font-semibold text-ink">{row.demosConducted}</b>
                               {row.demosScheduled > 0 && (
-                                <span className="text-[11px] text-muted">
+                                <span className="break-words text-[11px] text-muted">
                                   ({row.demosScheduled} scheduled)
                                 </span>
                               )}

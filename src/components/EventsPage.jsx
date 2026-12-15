@@ -710,10 +710,10 @@ export function EventsPage({
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <Badge status={it.badgeLabel}>{it.badgeLabel}</Badge>
                   <div className="min-w-0">
-                    <b className="block truncate text-xs font-semibold text-ink sm:text-[13px]">
+                    <b className="block break-words text-xs font-semibold text-ink sm:text-[13px]">
                       {it.title}
                     </b>
-                    <span className="mt-0.5 block truncate text-[11px] text-muted">
+                    <span className="mt-0.5 block break-words text-[11px] text-muted">
                       {it.allDay
                         ? 'All day'
                         : it.time
@@ -937,7 +937,7 @@ export function EventsPage({
                                 setSelectedDay(cell.iso);
                                 setActiveItem(it);
                               }}
-                              className={`block w-full truncate rounded border px-1.5 py-0.5 text-left text-[10px] font-semibold transition hover:opacity-85 ${itemColorClasses(
+                              className={`block w-full break-words rounded border px-1.5 py-0.5 text-left text-[10px] font-semibold leading-snug transition hover:opacity-85 ${itemColorClasses(
                                 it.layer
                               )}`}
                             >
@@ -1019,10 +1019,10 @@ export function EventsPage({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <b className="block truncate text-xs font-semibold text-ink">
+                          <b className="block break-words text-xs font-semibold text-ink">
                             {it.title}
                           </b>
-                          <span className="mt-0.5 block truncate text-[11px] text-muted">
+                          <span className="mt-0.5 block break-words text-[11px] text-muted">
                             {it.teacher ? `${it.teacher} · ` : ''}
                             {it.subtitle}
                           </span>
@@ -1097,11 +1097,11 @@ export function EventsPage({
                           <div className="text-[10px] font-bold">
                             {it.allDay ? 'All day' : <TimeTag t={it.time} compact />}
                           </div>
-                          <b className="mt-0.5 block truncate text-[11px] font-semibold text-ink">
+                          <b className="mt-0.5 block break-words text-[11px] font-semibold text-ink">
                             {it.title}
                           </b>
                           {it.teacher && (
-                            <span className="block truncate text-[10px] text-muted" onClick={(e) => e.stopPropagation()}>
+                            <span className="block break-words text-[10px] text-muted" onClick={(e) => e.stopPropagation()}>
                               <EntityHover kind="teacher" name={it.teacher} data={data} onOpen={onOpenQuickView}>
                                 {it.teacher}
                               </EntityHover>
@@ -1156,7 +1156,7 @@ export function EventsPage({
                               <Badge status={it.category}>{it.category}</Badge>
                               <Badge status={it.status}>{it.status}</Badge>
                             </div>
-                            <b className="mt-1.5 block truncate text-xs font-semibold text-ink">
+                            <b className="mt-1.5 block break-words text-xs font-semibold text-ink">
                               {it.title}
                             </b>
                             <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted">
@@ -1164,13 +1164,13 @@ export function EventsPage({
                                 {it.allDay ? 'All day' : <TimeTag t={it.time} compact />}
                               </span>
                               {it.teacher && (
-                                <span onClick={(e) => e.stopPropagation()}>
+                                <span className="min-w-0 break-words" onClick={(e) => e.stopPropagation()}>
                                   <EntityHover kind="teacher" name={it.teacher} data={data} onOpen={onOpenQuickView}>
                                     {it.teacher}
                                   </EntityHover>
                                 </span>
                               )}
-                              {it.subtitle && <span className="truncate">{it.subtitle}</span>}
+                              {it.subtitle && <span className="min-w-0 break-words">{it.subtitle}</span>}
                             </div>
                           </div>
                           <ChevronRight size={15} className="mt-1 shrink-0 text-muted" />

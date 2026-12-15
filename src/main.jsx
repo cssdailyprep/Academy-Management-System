@@ -491,7 +491,7 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
             type="button"
             onClick={() => onStatusFilterChange(s)}
             aria-pressed={statusFilter === s}
-            className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand' : 'text-muted hover:bg-pale hover:text-ink'}`}
+            className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${statusFilter === s ? 'bg-mint text-brand' : 'text-muted hover:bg-pale hover:text-ink'}`}
           >
             {s === 'All' ? `All (${statusCounts.All})` : `${s} (${statusCounts[s]})`}
           </button>
@@ -565,13 +565,13 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
               <tbody className="divide-y divide-line">
                 {visible.map((d) => (
                   <tr key={d.id || `${d.name}-${d.date}-${d.time}`} className="hover:bg-pale/60">
-                    <td className="px-4 py-3 font-semibold text-ink">{d.name || 'Demo'}</td>
-                    <td className="whitespace-nowrap px-3 py-3 text-ink/85">
-                      {prettyDate(d.date)}{d.time ? <span className="block text-[11px] text-muted">{d.time} PKT</span> : null}
+                    <td className="max-w-0 px-4 py-3 font-semibold text-ink"><span className="block break-words">{d.name || 'Demo'}</span></td>
+                    <td className="px-3 py-3 text-ink/85">
+                      <span className="block break-words">{prettyDate(d.date)}</span>{d.time ? <span className="block break-words text-[11px] text-muted">{d.time} PKT</span> : null}
                     </td>
-                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.course || ''}>{d.course || '—'}</span></td>
-                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.teacher || d.backup1 || ''}>{d.teacher || d.backup1 || 'Unassigned'}</span></td>
-                    <td className="max-w-0 overflow-hidden px-3 py-3 text-ink/85"><span className="block truncate" title={d.whatsapp || d.contact || ''}>{d.whatsapp || d.contact || '—'}</span></td>
+                    <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-words">{d.course || '—'}</span></td>
+                    <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-words">{d.teacher || d.backup1 || 'Unassigned'}</span></td>
+                    <td className="max-w-0 px-3 py-3 text-ink/85"><span className="block break-all">{d.whatsapp || d.contact || '—'}</span></td>
                     <td className="px-3 py-3">
                       <span className="inline-flex rounded-md bg-mint px-2 py-0.5 text-[11px] font-semibold text-brand">{d.status || 'Scheduled'}</span>
                       {d.enrollment === 'Enrolled' && (
@@ -4114,7 +4114,7 @@ function App() {
         <div className="mb-5 flex items-center gap-3 px-2">
           <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="size-9 shrink-0 rounded-xl object-contain" />
           <div className="min-w-0">
-            <strong className="block truncate font-display text-sm font-bold text-ink">
+            <strong className="block break-words font-display text-sm font-bold text-ink">
               SYB Hedayat
             </strong>
             <span className="block text-[9px] font-bold tracking-[1.6px] text-muted">
@@ -4158,7 +4158,7 @@ function App() {
                       }`}
                     >
                       <Icon size={16} className={active ? 'text-brand' : 'text-muted'} />
-                      <span className="flex-1 truncate">{label}</span>
+                      <span className="min-w-0 flex-1 break-words">{label}</span>
                       {label === 'Enrollment Intake' && (data.intake || []).length > 0 && (
                         <span className="rounded-full bg-pale px-2 py-0.5 text-[10px] font-bold text-muted">
                           {(data.intake || []).length}
@@ -4221,9 +4221,9 @@ function App() {
                     : 'bg-gold ring-4 ring-[#f8f1e5]'
               }`}
             />
-            <div className="min-w-0">
-              <b className="block truncate text-[11px] font-semibold text-ink">{sync}</b>
-              <span className="block truncate text-[10px] text-muted">
+            <div className="min-w-0 flex-1">
+              <b className="block break-words text-[11px] font-semibold text-ink">{sync}</b>
+              <span className="block break-words text-[10px] text-muted">
                 {sync === 'All changes saved' ? 'Connected online' : 'Saved on this device'}
               </span>
             </div>
@@ -4234,8 +4234,8 @@ function App() {
               {userDisplayName[0]?.toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <b className="block truncate text-xs font-semibold text-ink">{userDisplayName}</b>
-              <span className="block truncate text-[10px] text-muted">
+              <b className="block break-words text-xs font-semibold text-ink">{userDisplayName}</b>
+              <span className="block break-all text-[10px] text-muted">
                 {authState.user?.email || 'Administrator'}
               </span>
             </div>
@@ -4285,7 +4285,7 @@ function App() {
             <div className="flex items-center gap-1.5 text-xs text-muted">
               <span className="hidden sm:inline">SYB Hedayat</span>
               <ChevronRight size={14} className="hidden text-muted sm:inline" />
-              <b className="truncate font-semibold text-ink">{page}</b>
+              <b className="min-w-0 break-words font-semibold text-ink">{page}</b>
             </div>
           </div>
 
@@ -4532,8 +4532,8 @@ function App() {
                       >
                         {item.group}
                       </span>
-                      <b className="flex-1 truncate text-xs font-semibold text-ink">{item.title}</b>
-                      <small className="max-w-[170px] truncate text-[11px] text-muted">{item.sub}</small>
+                      <b className="min-w-0 flex-1 break-words text-xs font-semibold text-ink">{item.title}</b>
+                      <small className="min-w-0 max-w-full break-words text-[11px] text-muted sm:max-w-[170px]">{item.sub}</small>
                     </button>
                   ))
                 )}
@@ -4866,7 +4866,7 @@ function App() {
                   </span>
                 )}
               </span>
-              <span className="truncate">{label}</span>
+              <span className="max-w-full break-words text-center leading-tight">{label}</span>
             </button>
           );
         })}

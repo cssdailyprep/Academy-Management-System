@@ -120,10 +120,10 @@ function ConnectionCard({
                 <Wifi size={17} />
               </div>
               <div className="min-w-0 text-xs">
-                <b className="block truncate font-semibold text-ink">
+                <b className="block break-words font-semibold text-ink">
                   {zoomStatus.account?.name || zoomStatus.account?.email || 'Zoom account connected'}
                 </b>
-                <span className="block truncate text-[11px] text-muted">
+                <span className="block break-all text-[11px] text-muted">
                   {zoomStatus.account?.email || zoomStatus.userId || 'Server-to-Server OAuth'}
                   {zoomStatus.source === 'environment' ? ' · configured by administrator' : ''}
                 </span>
@@ -611,7 +611,7 @@ function MeetingCard({
                 <b className="text-ink">
                   {t.name} <span className="font-normal text-muted">· {t.role}</span>
                 </b>
-                <div className="truncate text-muted">{t.number}</div>
+                <div className="break-all text-muted">{t.number}</div>
               </div>
               <div className="flex gap-1.5">
                 <Button

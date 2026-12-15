@@ -623,11 +623,9 @@ export function RecordsPage({
         <Badge key="rt" status={row.route === 'Demo' ? 'Scheduled' : 'Pending'}>
           {row.route || 'Demo'}
         </Badge>,
-        <span key="crs" className="block max-w-[160px] truncate">
-          {row.course || '—'}
-        </span>,
+        <span key="crs" className="block break-words">{row.course || '—'}</span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        <span key="t" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
+        <span key="t" className="block break-words">{row.teacher || 'Unassigned'}</span>,
         <Badge key="pay" status={row.payment || 'Pending'}>
           {row.payment || 'Pending'}
         </Badge>,
@@ -644,7 +642,7 @@ export function RecordsPage({
             {row.rosterStatus || 'Lead'}
           </Badge>
           {row.needsAttention && (
-            <Badge status="Pending" className="max-w-[160px] truncate" title={row.needsAttention}>
+            <Badge status="Pending" title={row.needsAttention}>
               {row.needsAttention}
             </Badge>
           )}
@@ -653,8 +651,8 @@ export function RecordsPage({
     }
     if (table === 'students') {
       return [
-        <span key="crs" className="block truncate" title={row.course || ''}>{row.course || '—'}</span>,
-        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || 'Unassigned'}</span>,
+        <span key="crs" className="block break-words">{row.course || '—'}</span>,
+        <span key="tch" className="block break-words">{row.teacher || 'Unassigned'}</span>,
         <div key="ph" className="min-w-0 space-y-1">
           <CopyChip value={row.whatsapp || row.contact} />
           {row.email ? <CopyChip value={row.email} /> : null}
@@ -682,16 +680,12 @@ export function RecordsPage({
           <div className="font-medium text-ink">{prettyDate(row.date)}</div>
           <TimeTag t={row.time} compact />
         </div>,
-        <span key="crs" className="block max-w-[180px] truncate font-medium text-ink" title={row.course || ''}>
-          {row.course || '—'}
-        </span>,
+        <span key="crs" className="block break-words font-medium text-ink">{row.course || '—'}</span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        <span key="pref" className="block max-w-[150px] truncate text-muted" title={row.teacherPreference || ''}>
-          {row.teacherPreference || '—'}
-        </span>,
+        <span key="pref" className="block break-words text-muted">{row.teacherPreference || '—'}</span>,
         <div key="t1" className="min-w-0 space-y-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate" title={t1 || ''}>{t1 || '—'}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 flex-1 break-words">{t1 || '—'}</span>
             {avail && !avail.available && (
               <Badge status="Conflict" className="shrink-0 px-1.5 py-0 text-[10px]">
                 Conflict
@@ -699,7 +693,7 @@ export function RecordsPage({
             )}
           </div>
           {row.response1 && (
-            <span className="block truncate text-[10px] text-muted" title={row.response1}>{row.response1}</span>
+            <span className="block break-words text-[10px] text-muted">{row.response1}</span>
           )}
         </div>,
         <div key="st" className="flex flex-wrap items-center gap-1">
@@ -710,11 +704,9 @@ export function RecordsPage({
     }
     if (table === 'leads') {
       return [
-        <span key="crs" className="block max-w-[180px] truncate">
-          {row.course || '—'}
-        </span>,
+        <span key="crs" className="block break-words">{row.course || '—'}</span>,
         <CopyChip key="ph" value={row.whatsapp || row.contact} />,
-        <span key="src" className="block truncate" title={row.source || ''}>{row.source || '—'}</span>,
+        <span key="src" className="block break-words">{row.source || '—'}</span>,
         <Badge key="st" status={row.status}>
           {row.status || 'New'}
         </Badge>,
@@ -736,9 +728,9 @@ export function RecordsPage({
               ) : (
                 <span className="mt-1.5 block max-h-48 space-y-1 overflow-y-auto overscroll-contain">
                   {tStudents.map((st) => (
-                    <span key={st.id || st.name} className="flex items-center gap-1.5 text-[11px] text-ink/85">
-                      <span className="min-w-0 flex-1 truncate font-medium" title={st.name}>{st.name}</span>
-                      {st.course ? <span className="shrink-0 truncate text-muted" title={st.course}>{st.course}</span> : null}
+                    <span key={st.id || st.name} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px] text-ink/85">
+                      <span className="min-w-0 flex-1 break-words font-medium">{st.name}</span>
+                      {st.course ? <span className="min-w-0 break-words text-muted">{st.course}</span> : null}
                     </span>
                   ))}
                 </span>
@@ -763,8 +755,8 @@ export function RecordsPage({
                     <span className="block text-[10px] font-bold uppercase tracking-wide text-muted">{day}</span>
                     <span className="mt-0.5 block space-y-0.5">
                       {daySlots.map((sl) => (
-                        <span key={sl.id} className="flex items-center justify-between gap-2 text-[11px] text-ink/85">
-                          <span className="min-w-0 truncate font-medium" title={sl.studentDisplayName || sl.studentName || ''}>{sl.studentDisplayName || sl.studentName || 'Student'}</span>
+                        <span key={sl.id} className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11px] text-ink/85">
+                          <span className="min-w-0 flex-1 break-words font-medium">{sl.studentDisplayName || sl.studentName || 'Student'}</span>
                           <span className="shrink-0 text-brand-2">{fmtTime(sl.time)}</span>
                         </span>
                       ))}
@@ -793,10 +785,10 @@ export function RecordsPage({
               </>
             }
           >
-            <span className="block max-w-full truncate" title={row.subjects}>{row.subjects}</span>
+            <span className="block break-words">{row.subjects}</span>
           </TeacherCellTip>
         ) : (
-          <span key="subj" className="block truncate text-muted">—</span>
+          <span key="subj" className="block break-words text-muted">—</span>
         ),
         row.zoom ? <CopyChip key="zoom" value={row.zoom} /> : '—',
         <Badge key="st" status={row.status}>
@@ -808,7 +800,7 @@ export function RecordsPage({
       return [
         prettyDate(row.date),
         <TimeTag key="tm" t={row.time} />,
-        <span key="tch" className="block truncate" title={row.teacher || ''}>{row.teacher || '—'}</span>,
+        <span key="tch" className="block break-words">{row.teacher || '—'}</span>,
         <Badge key="sm" status={row.studentMark || 'Pending'}>
           {row.studentMark || 'Pending'}
         </Badge>,
@@ -821,7 +813,7 @@ export function RecordsPage({
       return [
         row.type || '—',
         <CopyChip key="email" value={row.id} />,
-        <span key="meet" className="block truncate" title={row.meeting || ''}>{row.meeting || '—'}</span>,
+        row.meeting ? <CopyChip key="meet" value={row.meeting} /> : '—',
         <Badge key="st" status={row.status}>
           {row.status || '—'}
         </Badge>,
@@ -829,7 +821,7 @@ export function RecordsPage({
     }
     return [
       row.email ? <CopyChip key="email" value={row.email} /> : '—',
-      <span key="role" className="block truncate" title={row.role || ''}>{row.role || '—'}</span>,
+      <span key="role" className="block break-words">{row.role || '—'}</span>,
       <Badge key="st" status={row.status}>
         {row.status || 'Active'}
       </Badge>,
@@ -974,7 +966,7 @@ export function RecordsPage({
                   key={f}
                   type="button"
                   onClick={() => setFilter(f)}
-                  className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
                     filter === f
                       ? 'bg-mint text-brand'
                       : 'text-muted hover:bg-pale hover:text-ink'
@@ -1002,7 +994,7 @@ export function RecordsPage({
                     type="button"
                     onClick={() => setActiveDemoDateFilter('')}
                     aria-pressed={!activeDemoDateFilter}
-                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
                       !activeDemoDateFilter
                         ? 'bg-brand text-white shadow-xs'
                         : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
@@ -1018,7 +1010,7 @@ export function RecordsPage({
                         type="button"
                         onClick={() => setActiveDemoDateFilter(active ? '' : f.value)}
                         aria-pressed={active}
-                        className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`max-w-full break-words rounded-lg px-2.5 py-1.5 text-left text-xs font-semibold transition ${
                           active
                             ? 'bg-brand text-white shadow-xs'
                             : 'border border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
@@ -1089,7 +1081,7 @@ export function RecordsPage({
                 />
               </div>
               {table === 'demos' && (
-                <span className="hidden whitespace-nowrap text-[11px] text-muted min-[1800px]:inline">
+                <span className="hidden break-words text-[11px] text-muted min-[1800px]:inline">
                   The copied link opens with this view — no sign-in needed.
                 </span>
               )}
@@ -1240,12 +1232,12 @@ export function RecordsPage({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
                           <div className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold text-brand">
                             {String(name)[0]?.toUpperCase()}
                           </div>
-                          <div className="min-w-0">
-                            <b className="block truncate text-sm font-bold text-ink">
+                          <div className="min-w-0 flex-1">
+                            <b className="block break-words text-sm font-bold text-ink">
                               {['students', 'demos', 'teachers'].includes(table) ? (
                                 <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
                                   {name}
@@ -1258,36 +1250,85 @@ export function RecordsPage({
                               <small className="block text-[11px] font-semibold text-gold">Needs check</small>
                             ) : null}
                             {table === 'teachers' && (
-                              <small className="text-[11px] text-muted">
+                              <small className="block break-words text-[11px] text-muted">
                                 {typeof row._studentsCount === 'number' ? row._studentsCount : 0} student{(row._studentsCount || 0) === 1 ? '' : 's'} · {typeof row._classesCount === 'number' ? row._classesCount : 0} weekly class{(row._classesCount || 0) === 1 ? '' : 'es'}
                               </small>
                             )}
+                            {table === 'demos' && row.age ? (
+                              <small className="block text-[11px] text-muted">{String(row.age).trim()} years old</small>
+                            ) : null}
                           </div>
                         </div>
                         <Badge status={row.status || row.studentMark || 'Active'}>
                           {row.status || row.studentMark || 'Active'}
                         </Badge>
                       </div>
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                        {row.course && <span>{row.course}</span>}
-                        {row.teacher && <span>Teacher: {row.teacher}</span>}
-                        {table === 'teachers' && row.subjects && <span>{row.subjects}</span>}
-                        {table === 'students' && (row.payment || row.fee) && (
-                          <span>
+                      <div className="space-y-1.5 rounded-lg bg-pale/70 px-3 py-2 text-xs text-muted">
+                        {row.course ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Course: </span>{row.course}</div> : null}
+                        {(row.teacher || row.backup1) ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Teacher: </span>{row.teacher || row.backup1}</div> : null}
+                        {table === 'teachers' && row.subjects ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Subjects: </span>{row.subjects}</div> : null}
+                        {table === 'teachers' && row.languages ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Languages: </span>{row.languages}</div> : null}
+                        {table === 'teachers' && row.zoom ? (
+                          <div className="min-w-0 break-all" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-ink/70">Zoom: </span>
+                            <CopyChip value={row.zoom} />
+                          </div>
+                        ) : null}
+                        {row.plan ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Plan: </span>{row.plan}</div> : null}
+                        {table === 'students' && (row.payment || row.fee) ? (
+                          <div className="min-w-0 break-words">
+                            <span className="font-semibold text-ink/70">Payment: </span>
                             {row.payment || '—'}
                             {row.fee ? ` · ${fmtFee(row.fee)}` : ''}
-                          </span>
-                        )}
-                        {row.date && <span>{prettyDate(row.date)}</span>}
-                        {row.time && <TimeTag t={row.time} compact />}
-                        {row.contact && <span>{row.contact}</span>}
+                          </div>
+                        ) : null}
+                        {row.joined ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Joined: </span>{prettyDate(row.joined)}</div> : null}
+                        {row.created ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Created: </span>{prettyDate(row.created)}</div> : null}
+                        {row.date ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Date: </span>{prettyDate(row.date)}</div> : null}
+                        {row.time ? <div><TimeTag t={row.time} compact /></div> : null}
+                        {(row.whatsapp || row.contact) ? (
+                          <div className="min-w-0 break-all" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-ink/70">Phone: </span>
+                            <CopyChip value={row.whatsapp || row.contact} />
+                          </div>
+                        ) : null}
+                        {row.email ? (
+                          <div className="min-w-0 break-all" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-ink/70">Email: </span>
+                            <CopyChip value={row.email} />
+                          </div>
+                        ) : null}
+                        {table === 'demos' && row.teacherPreference ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Preference: </span>{row.teacherPreference}</div> : null}
+                        {table === 'demos' && row.backup2 ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Teacher 2: </span>{row.backup2}</div> : null}
+                        {table === 'leads' && row.source ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Source: </span>{row.source}</div> : null}
+                        {table === 'sessions' && (row.studentMark || row.teacherMark) ? (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {row.studentMark ? <Badge status={row.studentMark}>Student: {row.studentMark}</Badge> : null}
+                            {row.teacherMark ? <Badge status={row.teacherMark}>Teacher: {row.teacherMark}</Badge> : null}
+                          </div>
+                        ) : null}
+                        {table !== 'teachers' && row.zoom ? (
+                          <div className="min-w-0 break-all" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-ink/70">Zoom: </span>
+                            <CopyChip value={row.zoom} />
+                          </div>
+                        ) : null}
+                        {table === 'zoom' && row.meeting ? (
+                          <div className="min-w-0 break-all" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-ink/70">Meeting: </span>
+                            <CopyChip value={row.meeting} />
+                          </div>
+                        ) : null}
+                        {table === 'zoom' && row.type ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Type: </span>{row.type}</div> : null}
+                        {table === 'users' && row.role ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Role: </span>{row.role}</div> : null}
+                        {row.needsAttention ? <div className="min-w-0 break-words font-medium text-gold">{row.needsAttention}</div> : null}
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Desktop Table — fixed layout, cells truncate (title/copy) instead of scrolling sideways */}
+              {/* Desktop Table — fixed layout, cells wrap (nothing cut) instead of scrolling sideways */}
               <div className="hidden overflow-hidden md:block">
                 <table className="w-full table-fixed border-collapse text-left text-xs">
                   <thead>
@@ -1347,16 +1388,16 @@ export function RecordsPage({
                               className="size-3.5 accent-brand"
                             />
                           </td>
-                          <td className="px-3 py-3">
-                            <div className="flex items-center gap-2.5">
+                          <td className="max-w-0 px-3 py-3">
+                            <div className="flex min-w-0 items-center gap-2.5">
                               <div className="grid size-7 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold text-brand">
                                 {String(name)[0]?.toUpperCase()}
                               </div>
                               <div className="min-w-0">
-                                <b className="block max-w-[165px] truncate font-semibold text-ink">
+                                <b className="block break-words font-semibold text-ink">
                                   {['students', 'demos', 'teachers'].includes(table) ? (
                                     <EntityHover kind={table === 'teachers' ? 'teacher' : table === 'demos' ? 'demo' : 'student'} name={name} studentId={table === 'students' ? row.id : undefined} demoId={table === 'demos' ? row.id : undefined} teacherId={table === 'teachers' ? row.id : undefined} data={data} onOpen={(rec) => setSelected(rec)}>
-                                      <span className="block truncate">{name}</span>
+                                      {name}
                                     </EntityHover>
                                   ) : (
                                     name
@@ -1375,7 +1416,7 @@ export function RecordsPage({
                             </div>
                           </td>
                           {renderCells(row).map((cell, ci) => (
-                            <td key={ci} className="max-w-0 overflow-hidden px-3 py-3 text-ink/85">
+                            <td key={ci} className="max-w-0 px-3 py-3 align-top text-ink/85">
                               {cell}
                             </td>
                           ))}

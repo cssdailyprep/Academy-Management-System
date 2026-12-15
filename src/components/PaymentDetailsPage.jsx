@@ -261,7 +261,7 @@ export function PaymentDetailsPage({ data, onNotify, askPrompt }) {
                     <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">
                       {label}
                     </span>
-                    <b className="mt-0.5 block truncate font-mono text-xs font-semibold text-ink">
+                    <b className="mt-0.5 block break-all font-mono text-xs font-semibold text-ink">
                       {value}
                     </b>
                   </div>

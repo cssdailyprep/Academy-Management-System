@@ -49,7 +49,7 @@ export function PageIssueBanner({ page, issues = [], canEdit = true, onRunAction
                 {issues.length} Pending Item{issues.length === 1 ? '' : 's'} on {page}
               </b>
               {collapsed && topIssue && (
-                <span className="truncate text-[11px] text-[#755d34]">
+                <span className="min-w-0 break-words text-[11px] text-[#755d34]">
                   · {topIssue.title}
                 </span>
               )}

@@ -91,7 +91,7 @@ function MessageMedia({ m }) {
   }
   return (
     <a href={src} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-2 rounded-lg border border-line bg-white/70 px-2.5 py-2 text-[11px] font-semibold text-brand hover:bg-white">
-      <FileText size={16} /> <span className="max-w-[170px] truncate">{m.fileName || m.text || 'Document'}</span>
+      <FileText size={16} className="shrink-0" /> <span className="min-w-0 flex-1 break-words">{m.fileName || m.text || 'Document'}</span>
       <Download size={13} className="ml-auto" />
     </a>
   );
@@ -391,7 +391,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
             <div className="flex shrink-0 items-center gap-3 border-b border-line bg-[#f0f2f5] px-4 py-3">
               <Avatar />
               <div className="min-w-0 flex-1">
-                <b className="block truncate text-sm font-bold text-ink">WhatsApp</b>
+                <b className="block break-words text-sm font-bold text-ink">WhatsApp</b>
                 <span className="block text-[10px] text-muted">Web inbox - same session as bot</span>
               </div>
               {canControl && (
@@ -426,11 +426,11 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                     <Avatar group={isGroup(c.jid)} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <b className="truncate text-[13px] font-semibold text-ink">{label}</b>
+                        <b className="min-w-0 flex-1 break-words text-[13px] font-semibold text-ink">{label}</b>
                         <span className="ml-auto shrink-0 text-[10px] text-muted">{fmtTime(c.lastTs)}</span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-2">
-                        <p className="truncate text-[11px] text-muted">{c.lastDirection === 'out' ? '✓ ' : ''}{c.lastText || '-'}</p>
+                        <p className="min-w-0 flex-1 break-words text-[11px] text-muted">{c.lastDirection === 'out' ? '✓ ' : ''}{c.lastText || '-'}</p>
                         {c.unread > 0 && <span className="ml-auto grid size-5 shrink-0 place-items-center rounded-full bg-brand text-[10px] font-bold text-white">{c.unread}</span>}
                       </div>
                     </div>
@@ -456,8 +456,8 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                 <div className="flex shrink-0 items-center gap-3 border-b border-line bg-[#f0f2f5] px-4 py-2.5">
                   <Avatar group={isGroup(activeChat.jid)} />
                   <div className="min-w-0 flex-1">
-                    <b className="block truncate text-[13px] font-bold text-ink">{activeChat.name || jidLabel(activeChat.jid)}</b>
-                    <span className="block text-[10px] text-muted">{connected ? 'online' : 'connecting...'} - {isGroup(activeChat.jid) ? 'group' : jidLabel(activeChat.jid)}</span>
+                    <b className="block break-words text-[13px] font-bold text-ink">{activeChat.name || jidLabel(activeChat.jid)}</b>
+                    <span className="block break-words text-[10px] text-muted">{connected ? 'online' : 'connecting...'} - {isGroup(activeChat.jid) ? 'group' : jidLabel(activeChat.jid)}</span>
                   </div>
                   <button type="button" title="Voice call (opens WhatsApp Web)" onClick={() => startCall('voice')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Phone size={15} /></button>
                   <button type="button" title="Video call (opens WhatsApp Web)" onClick={() => startCall('video')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Video size={15} /></button>
@@ -502,7 +502,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                         <div className="grid size-12 place-items-center rounded-lg bg-pale text-brand"><FileText size={20} /></div>
                       )}
                       <div className="min-w-0 flex-1">
-                        <b className="block truncate text-[11px] font-semibold text-ink">{attachment.file?.name || 'File'}</b>
+                        <b className="block break-words text-[11px] font-semibold text-ink">{attachment.file?.name || 'File'}</b>
                         <span className="text-[10px] text-muted">{Math.round((attachment.file?.size || 0) / 1024)} KB - will be sent with your caption</span>
                       </div>
                       <button type="button" onClick={() => setAttachment(null)} title="Remove attachment" aria-label="Remove attachment" className="grid size-7 place-items-center rounded-lg text-muted hover:bg-pale hover:text-danger"><X size={14} /></button>

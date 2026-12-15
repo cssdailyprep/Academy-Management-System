@@ -726,9 +726,9 @@ export function AttendancePage({
                           <td className="px-4 py-3 tabular-nums">
                             <TimeTag t={r.time} />
                           </td>
-                          <td className="px-4 py-3 font-semibold text-ink">
+                          <td className="max-w-0 px-4 py-3 font-semibold text-ink">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 break-words font-semibold text-ink">
                                 <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
                                   {sessionStudentName(r)}
                                 </EntityHover>
@@ -752,14 +752,16 @@ export function AttendancePage({
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-muted">
-                            {r.teacher && go ? (
-                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
-                                {r.teacher}
-                              </EntityHover>
-                            ) : (
-                              r.teacher || 'Unassigned'
-                            )}
+                          <td className="max-w-0 px-4 py-3 text-muted">
+                            <span className="block break-words">
+                              {r.teacher && go ? (
+                                <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                  {r.teacher}
+                                </EntityHover>
+                              ) : (
+                                r.teacher || 'Unassigned'
+                              )}
+                            </span>
                           </td>
                           <td className="px-4 py-3">
                             <MarkButtons row={r} field="studentMark" />
@@ -958,11 +960,13 @@ export function AttendancePage({
                           <td className="px-4 py-3 font-semibold tabular-nums text-ink">
                             {prettyDate(r.date)}
                           </td>
-                          <td className="px-4 py-3 font-semibold text-ink">
-                            <div className="flex items-center gap-1.5">
-                              <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
-                                {sessionStudentName(r)}
-                              </EntityHover>
+                          <td className="max-w-0 px-4 py-3 font-semibold text-ink">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="min-w-0 max-w-full break-words">
+                                <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                                  {sessionStudentName(r)}
+                                </EntityHover>
+                              </span>
                               {go && findStudentProfileForRow(r) && (
                                 <button
                                   type="button"
@@ -976,14 +980,16 @@ export function AttendancePage({
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-muted">
-                            {r.teacher && go ? (
-                              <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
-                                {r.teacher}
-                              </EntityHover>
-                            ) : (
-                              r.teacher || 'Unassigned'
-                            )}
+                          <td className="max-w-0 px-4 py-3 text-muted">
+                            <span className="block break-words">
+                              {r.teacher && go ? (
+                                <EntityHover kind="teacher" name={r.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                  {r.teacher}
+                                </EntityHover>
+                              ) : (
+                                r.teacher || 'Unassigned'
+                              )}
+                            </span>
                           </td>
                           <td className="px-4 py-3">
                             <MarkButtons row={r} field="studentMark" />
@@ -1218,10 +1224,10 @@ export function AttendancePage({
                     onClick={() => onOpenStudentCalendar?.(student)}
                     className="group cursor-pointer transition hover:bg-mint/25"
                   >
-                    <td className="max-w-0 overflow-hidden px-4 py-3 font-semibold text-ink">
-                      <div className="flex min-w-0 items-center gap-2">
+                    <td className="max-w-0 px-4 py-3 font-semibold text-ink">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <CalendarDays size={14} className="shrink-0 text-brand opacity-70 group-hover:opacity-100" />
-                        <span className="min-w-0 flex-1 truncate group-hover:text-brand group-hover:underline">
+                        <span className="min-w-0 flex-1 break-words group-hover:text-brand group-hover:underline">
                           <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student))}>
                             {student.name}
                           </EntityHover>
@@ -1242,9 +1248,9 @@ export function AttendancePage({
                         )}
                       </div>
                     </td>
-                    <td className="max-w-0 overflow-hidden px-4 py-3 text-muted">
+                    <td className="max-w-0 px-4 py-3 text-muted">
                       {student.teacher && go ? (
-                        <span className="block truncate" title={student.teacher} onClick={(e) => e.stopPropagation()}>
+                        <span className="block break-words" onClick={(e) => e.stopPropagation()}>
                           <EntityHover kind="teacher" name={student.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                             {student.teacher}
                           </EntityHover>
@@ -1308,15 +1314,15 @@ export function AttendancePage({
               <tbody className="divide-y divide-line">
                 {teacherSummaries.map(({ teacher, summary }) => (
                   <tr key={teacher.id} className="hover:bg-pale/50">
-                    <td className="max-w-0 overflow-hidden px-4 py-3 font-semibold text-ink">
+                    <td className="max-w-0 px-4 py-3 font-semibold text-ink">
                       {go ? (
-                        <span className="block min-w-0 truncate font-semibold text-ink" title={teacher.name}>
+                        <span className="block min-w-0 break-words font-semibold text-ink">
                           <EntityHover kind="teacher" name={teacher.name} teacherId={teacher.id} data={data} onOpen={onOpenQuickView || (() => go('Teachers', { selected: teacher }))}>
                             {teacher.name}
                           </EntityHover>
                         </span>
                       ) : (
-                        <span className="block truncate" title={teacher.name}>{teacher.name}</span>
+                        <span className="block break-words">{teacher.name}</span>
                       )}
                     </td>
                     <td className="px-4 py-3">

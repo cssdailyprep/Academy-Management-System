@@ -88,7 +88,7 @@ function ThinkingBlock({
       >
         <span className="flex min-w-0 items-center gap-2">
           <Brain size={14} className={thinkingNow ? 'shrink-0 animate-pulse text-brand' : 'shrink-0 text-brand-2'} />
-          <span className="truncate font-semibold">{label}</span>
+          <span className="min-w-0 break-words font-semibold">{label}</span>
           {steps.length > 0 && (
             <span className="hidden shrink-0 text-[11px] text-muted sm:inline">
               · {steps.length} {steps.length === 1 ? 'step' : 'steps'}
@@ -963,12 +963,12 @@ export function ChatPanel({
             <Sparkles size={15} />
           </div>
           <div className="min-w-0">
-            <div className="truncate font-display text-sm font-bold leading-tight tracking-tight text-ink">
+            <div className="break-words font-display text-sm font-bold leading-tight tracking-tight text-ink">
               SYB Agent
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <span className={`size-1.5 rounded-full ${statusDotClass}`} />
-              <span className="truncate">{liveStatus}</span>
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-muted">
+              <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+              <span className="min-w-0 break-words">{liveStatus}</span>
             </div>
           </div>
         </div>
@@ -1066,10 +1066,10 @@ export function ChatPanel({
                             }}
                             className="min-w-0 flex-1 text-left"
                           >
-                            <b className="block truncate text-xs font-semibold text-ink">
+                            <b className="block break-words text-xs font-semibold text-ink">
                               {conversation.title || 'Conversation'}
                             </b>
-                            <span className="mt-0.5 block truncate text-[10px] text-muted">
+                            <span className="mt-0.5 block break-words text-[10px] text-muted">
                               {isAdmin && !isMine ? `${conversation.ownerName || conversation.ownerEmail || 'Team member'} · ` : ''}
                               {(conversation.messages || []).length} messages ·{' '}
                               {new Date(conversation.updatedAt || conversation.createdAt || Date.now()).toLocaleString(
@@ -1481,7 +1481,7 @@ export function ChatPanel({
                         }}
                         className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink transition hover:bg-mint/50 hover:text-brand"
                       >
-                        <span className="truncate">{title}</span>
+                        <span className="min-w-0 break-words">{title}</span>
                       </button>
                     ))}
                   </div>

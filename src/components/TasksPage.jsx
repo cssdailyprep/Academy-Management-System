@@ -367,7 +367,7 @@ export function TasksPage({
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-brand">
                   Related {TABLES[activeTask.linkedTable]?.singular || activeTask.linkedTable || 'item'}
                 </span>
-                <b className="mt-0.5 block truncate text-xs font-semibold text-ink">
+                <b className="mt-0.5 block break-words text-xs font-semibold text-ink">
                   {activeTask.linkedTable === 'students' ? (
                     <EntityHover kind="student" name={activeTask.linkedName} studentId={activeTask.linkedId} data={data} onOpen={onOpenQuickView}>
                       {activeTask.linkedName || activeTask.linkedId}
@@ -883,7 +883,7 @@ export function TasksPage({
                               </b>
 
                               {t.linkedName && (
-                                <div className="mt-1.5 truncate text-[11px] font-medium text-brand-2" onClick={(e) => e.stopPropagation()}>
+                                <div className="mt-1.5 break-words text-[11px] font-medium text-brand-2" onClick={(e) => e.stopPropagation()}>
                                   {t.linkedTable === 'students' ? (
                                     <EntityHover kind="student" name={t.linkedName} studentId={t.linkedId} data={data} onOpen={onOpenQuickView}>
                                       {t.linkedName}

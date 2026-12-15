@@ -595,13 +595,13 @@ export function RecordDetail({
                           <button
                             type="button"
                             onClick={() => setModal({ type: 'record', table: 'slots', record: sl })}
-                            className="min-w-0 truncate text-left font-semibold text-ink hover:text-brand hover:underline"
+                            className="min-w-0 break-words text-left font-semibold text-ink hover:text-brand hover:underline"
                             title="Edit weekly class"
                           >
                             {sl.weekday}
                           </button>
                         ) : (
-                          <b className="min-w-0 truncate font-semibold text-ink">{sl.weekday}</b>
+                          <b className="min-w-0 break-words font-semibold text-ink">{sl.weekday}</b>
                         )}
                         <Badge status={sl.status}>{sl.status}</Badge>
                       </div>
@@ -610,12 +610,12 @@ export function RecordDetail({
                           <button
                             type="button"
                             onClick={() => openTeacher(sl.teacher)}
-                            className="min-w-0 truncate text-left text-brand-2 hover:text-brand hover:underline"
+                            className="min-w-0 break-words text-left text-brand-2 hover:text-brand hover:underline"
                           >
                             {sl.teacher}
                           </button>
                         ) : (
-                          <span className="min-w-0 truncate">{sl.teacher || 'No teacher'}</span>
+                          <span className="min-w-0 break-words">{sl.teacher || 'No teacher'}</span>
                         )}
                         <TimeTag t={sl.time} compact />
                       </div>
@@ -759,12 +759,12 @@ export function RecordDetail({
                               {String(st.name || '?')[0]?.toUpperCase()}
                             </span>
                             <span className="min-w-0">
-                              <b className="block truncate text-xs font-semibold text-ink">
+                              <b className="block break-words text-xs font-semibold text-ink">
                                 <EntityHover kind="student" name={st.name} studentId={st.id} data={data} onOpen={openStudent}>
                                   {st.name}
                                 </EntityHover>
                               </b>
-                              <small className="block truncate text-[11px] text-muted">
+                              <small className="block break-words text-[11px] text-muted">
                                 {[st.course, st.plan, `${stSlots.length} weekly class${stSlots.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · ')}
                               </small>
                             </span>
@@ -821,18 +821,18 @@ export function RecordDetail({
                       <div key={sl.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           {go ? (
-                            <span className="min-w-0 truncate font-semibold text-ink">
+                            <span className="min-w-0 break-words font-semibold text-ink">
                               <EntityHover kind="student" name={sl.studentDisplayName} studentId={sl.student?.id || sl.studentId} data={data} onOpen={openStudent}>
                                 {sl.studentDisplayName}
                               </EntityHover>
                             </span>
                           ) : (
-                            <b className="min-w-0 truncate font-semibold text-ink">{sl.studentDisplayName}</b>
+                            <b className="min-w-0 break-words font-semibold text-ink">{sl.studentDisplayName}</b>
                           )}
                           <Badge status={sl.status} className="px-1.5 py-0 text-[10px]">{sl.status || 'Active'}</Badge>
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-                          <span className="truncate">
+                          <span className="min-w-0 break-words">
                             {[sl.weekday, sl.student?.course, sl.student?.plan].filter(Boolean).join(' · ')}
                           </span>
                           <TimeTag t={sl.time} compact />
@@ -863,7 +863,7 @@ export function RecordDetail({
                   teacherDemos.map((dm) => (
                     <div key={dm.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <b className="min-w-0 truncate font-semibold text-ink">
+                        <b className="min-w-0 break-words font-semibold text-ink">
                           <EntityHover kind="demo" name={dm.name} demoId={dm.id} data={data} onOpen={(rec) => go && go('Demos', { selected: rec })}>
                             {dm.name || 'Demo student'}
                           </EntityHover>
@@ -1013,12 +1013,12 @@ export function RecordDetail({
                     onClick={() => openTask(tk)}
                     className="flex w-full items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-1.5 text-left text-[11px] transition hover:border-brand/30 hover:bg-mint/25"
                   >
-                    <span className="truncate font-medium text-ink">{tk.title}</span>
-                    <Badge status={tk.priority} className="px-1.5 py-0 text-[10px]">{tk.priority}</Badge>
+                    <span className="min-w-0 flex-1 break-words font-medium text-ink">{tk.title}</span>
+                    <Badge status={tk.priority} className="shrink-0 px-1.5 py-0 text-[10px]">{tk.priority}</Badge>
                   </button>
                 ) : (
                   <div key={tk.id} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px]">
-                    <span className="truncate font-medium text-ink">{tk.title}</span>
+                    <span className="min-w-0 flex-1 break-words font-medium text-ink">{tk.title}</span>
                     <Badge status={tk.priority} className="px-1.5 py-0 text-[10px]">{tk.priority}</Badge>
                   </div>
                 )
@@ -1043,10 +1043,10 @@ export function RecordDetail({
                     {n}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <b className="block truncate text-xs font-semibold text-ink">
+                    <b className="block break-words text-xs font-semibold text-ink">
                       {row[`backup${n}`] || `Teacher ${n} not assigned`}
                     </b>
-                    <small className="block text-[11px] text-muted">
+                    <small className="block break-words text-[11px] text-muted">
                       {row[`response${n}`] || 'Awaiting response'}
                     </small>
                   </div>

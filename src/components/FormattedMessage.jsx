@@ -79,7 +79,7 @@ function CodeBlock({ lang, code }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-ink">
+      <pre className="whitespace-pre-wrap break-all p-3 font-mono text-[12px] leading-relaxed text-ink">
         <code>{code}</code>
       </pre>
     </div>
@@ -160,12 +160,12 @@ export function FormattedMessage({ content, streaming = false }) {
 
         if (b.type === 'table') {
           return (
-            <div key={idx} className="my-2 overflow-x-auto rounded-xl border border-line bg-white">
-              <table className="w-full border-collapse text-left text-[12px]">
+            <div key={idx} className="my-2 overflow-hidden rounded-xl border border-line bg-white">
+              <table className="w-full table-fixed border-collapse text-left text-[12px]">
                 <thead>
                   <tr className="border-b border-line bg-mint/55 text-brand">
                     {b.headers.map((h, hi) => (
-                      <th key={hi} className="whitespace-nowrap px-3 py-2 font-semibold">
+                      <th key={hi} className="break-words px-3 py-2 align-top font-semibold">
                         <InlineNodes tokens={parseInlineTokens(h)} />
                       </th>
                     ))}
@@ -175,7 +175,7 @@ export function FormattedMessage({ content, streaming = false }) {
                   {b.rows.map((row, ri) => (
                     <tr key={ri} className="hover:bg-pale/70">
                       {b.headers.map((_, ci) => (
-                        <td key={ci} className="px-3 py-2 text-ink">
+                        <td key={ci} className="max-w-0 break-words px-3 py-2 align-top text-ink">
                           <InlineNodes tokens={parseInlineTokens(row[ci] || '—')} />
                         </td>
                       ))}

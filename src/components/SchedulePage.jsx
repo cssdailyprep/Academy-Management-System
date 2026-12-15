@@ -440,23 +440,27 @@ export function SchedulePage({
                           <td className="px-4 py-3">
                             <Badge status={x.kind === 'Demo' ? 'Scheduled' : 'Active'}>{x.kind}</Badge>
                           </td>
-                          <td className="px-4 py-3 font-semibold text-ink">
-                            {go && x.name ? (
-                              <EntityHover kind={x.kind === 'Demo' ? 'demo' : 'student'} name={x.name} studentId={x.studentId || x.student} demoId={x.kind === 'Demo' ? x.id : undefined} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(x))}>
-                                {x.name}
-                              </EntityHover>
-                            ) : (
-                              x.name || '—'
-                            )}
+                          <td className="max-w-0 px-4 py-3 font-semibold text-ink">
+                            <span className="block min-w-0 break-words">
+                              {go && x.name ? (
+                                <EntityHover kind={x.kind === 'Demo' ? 'demo' : 'student'} name={x.name} studentId={x.studentId || x.student} demoId={x.kind === 'Demo' ? x.id : undefined} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(x))}>
+                                  {x.name}
+                                </EntityHover>
+                              ) : (
+                                x.name || '—'
+                              )}
+                            </span>
                           </td>
-                          <td className="px-4 py-3 text-muted">
-                            {x.teacher && go ? (
-                              <EntityHover kind="teacher" name={x.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
-                                {x.teacher}
-                              </EntityHover>
-                            ) : (
-                              x.teacher || 'Unassigned'
-                            )}
+                          <td className="max-w-0 px-4 py-3 text-muted">
+                            <span className="block break-words">
+                              {x.teacher && go ? (
+                                <EntityHover kind="teacher" name={x.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                  {x.teacher}
+                                </EntityHover>
+                              ) : (
+                                x.teacher || 'Unassigned'
+                              )}
+                            </span>
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -567,24 +571,24 @@ export function SchedulePage({
                               )}
                             </div>
                             {go && slot.studentName ? (
-                              <span className="mt-0.5 block max-w-full truncate text-xs font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
+                              <span className="mt-0.5 block break-words text-xs font-semibold text-ink" onClick={(e) => e.stopPropagation()}>
                                 <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
                                   {slot.studentName}
                                 </EntityHover>
                               </span>
                             ) : (
-                              <b className="mt-0.5 block truncate text-xs font-semibold text-ink">
+                              <b className="mt-0.5 block break-words text-xs font-semibold text-ink">
                                 {slot.studentName}
                               </b>
                             )}
                             {slot.teacher && go ? (
-                              <span className="block max-w-full truncate text-[11px]" onClick={(e) => e.stopPropagation()}>
+                              <span className="block break-words text-[11px]" onClick={(e) => e.stopPropagation()}>
                                 <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
                                   {slot.teacher}
                                 </EntityHover>
                               </span>
                             ) : (
-                              <small className="block truncate text-[11px] text-muted">
+                              <small className="block break-words text-[11px] text-muted">
                                 {slot.teacher || 'No teacher'}
                               </small>
                             )}
@@ -621,19 +625,19 @@ export function SchedulePage({
                   {allSlots.map((slot) => (
                     <div key={slot.id} className="flex items-center justify-between gap-3 p-4">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {go && slot.studentName ? (
-                            <span className="truncate text-sm font-bold text-ink">
+                            <span className="min-w-0 break-words text-sm font-bold text-ink">
                               <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
                                 {slot.studentName}
                               </EntityHover>
                             </span>
                           ) : (
-                            <b className="truncate text-sm font-bold text-ink">{slot.studentName}</b>
+                            <b className="min-w-0 break-words text-sm font-bold text-ink">{slot.studentName}</b>
                           )}
                           <Badge status={slot.status}>{slot.status}</Badge>
                         </div>
-                        <div className="mt-1 text-xs text-muted">
+                        <div className="mt-1 break-words text-xs text-muted">
                           {slot.weekday} · <TimeTag t={slot.time} compact /> ·{' '}
                           {slot.teacher && go ? (
                             <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
@@ -679,24 +683,28 @@ export function SchedulePage({
                     <tbody className="divide-y divide-line">
                       {allSlots.map((slot) => (
                         <tr key={slot.id} className="hover:bg-pale/50">
-                          <td className="px-4 py-3 font-semibold text-ink">
-                            {go && slot.studentName ? (
-                              <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
-                                {slot.studentName}
-                              </EntityHover>
-                            ) : (
-                              slot.studentName
-                            )}
-                            <div className="text-[10px] font-normal text-muted">{slot.id}</div>
+                          <td className="max-w-0 px-4 py-3 font-semibold text-ink">
+                            <span className="block min-w-0 break-words">
+                              {go && slot.studentName ? (
+                                <EntityHover kind="student" name={slot.studentName} studentId={slot.studentId} data={data} onOpen={onOpenQuickView || (() => openStudentOrDemo(slot))}>
+                                  {slot.studentName}
+                                </EntityHover>
+                              ) : (
+                                slot.studentName
+                              )}
+                            </span>
+                            <div className="break-all text-[10px] font-normal text-muted">{slot.id}</div>
                           </td>
-                          <td className="px-4 py-3 text-ink">
-                            {slot.teacher && go ? (
-                              <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
-                                {slot.teacher}
-                              </EntityHover>
-                            ) : (
-                              slot.teacher || '—'
-                            )}
+                          <td className="max-w-0 px-4 py-3 text-ink">
+                            <span className="block break-words">
+                              {slot.teacher && go ? (
+                                <EntityHover kind="teacher" name={slot.teacher} data={data} onOpen={onOpenQuickView || openTeacher}>
+                                  {slot.teacher}
+                                </EntityHover>
+                              ) : (
+                                slot.teacher || '—'
+                              )}
+                            </span>
                           </td>
                           <td className="px-4 py-3 text-ink">{slot.weekday}</td>
                           <td className="px-4 py-3 tabular-nums">

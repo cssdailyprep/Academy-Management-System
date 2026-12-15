@@ -95,7 +95,7 @@ export function IssuesPage({
           </span>
           <Badge status={item.status}>{item.status}</Badge>
         </div>
-        <b className="mt-1.5 block truncate text-xs font-bold text-ink">
+        <b className="mt-1.5 block break-words text-xs font-bold text-ink">
           {/demo/i.test(item.kindLabel || item.table || '') ? (
             <EntityHover kind="demo" name={item.name} demoId={item.record?.id} data={data} onOpen={onOpenQuickView}>
               {item.name}

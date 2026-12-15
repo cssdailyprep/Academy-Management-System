@@ -416,16 +416,16 @@ export function StudentAttendanceModal({
 
                     {day.isActive ? (
                       <div className="space-y-0.5">
-                        <span className="block truncate text-[10px] font-semibold leading-tight">
+                        <span className="block break-words text-[10px] font-semibold leading-tight">
                           {CELL_TAG[day.state]}
                         </span>
                         {day.hasCoverup && !day.state.startsWith('coverup') && (
-                          <span className="block truncate rounded bg-[#edf2f2] px-1 py-0.5 text-[9px] font-bold text-brand-2">
+                          <span className="block break-words rounded bg-[#edf2f2] px-1 py-0.5 text-[9px] font-bold text-brand-2">
                             + Coverup
                           </span>
                         )}
                         {day.coveredBy && (
-                          <span className="block truncate rounded bg-white/80 px-1 py-0.5 text-[9px] font-bold text-brand-2">
+                          <span className="block break-words rounded bg-white/80 px-1 py-0.5 text-[9px] font-bold text-brand-2">
                             Covered
                           </span>
                         )}

@@ -24,7 +24,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center whitespace-nowrap font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`inline-flex max-w-full items-center justify-center text-center font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
         variants[variant] || variants.secondary
       } ${sizes[size] || sizes.md} ${className}`}
       {...props}
@@ -38,7 +38,7 @@ export function Badge({ status, children, className = '' }) {
   const label = children ?? status ?? '—';
   return (
     <span
-      className={`inline-flex max-w-max items-center whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(
+      className={`inline-flex max-w-full items-center break-words rounded-md px-2 py-0.5 text-left text-[11px] font-semibold leading-snug ${statusBadgeClass(
         status || label
       )} ${className}`}
     >
@@ -50,7 +50,7 @@ export function Badge({ status, children, className = '' }) {
 export function Card({ className = '', children }) {
   return (
     <section
-      className={`rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)] ${className}`}
+      className={`min-w-0 rounded-2xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)] ${className}`}
     >
       {children}
     </section>
@@ -117,7 +117,7 @@ export function StatCard({ label, value, delta, icon: Icon, tint = 'mint', onCli
       <b className="mt-2 font-display text-2xl font-extrabold leading-none tracking-tight text-ink sm:text-[28px]">
         {value}
       </b>
-      <small className="mt-1.5 block truncate text-[11px] text-muted">{delta}</small>
+      <small className="mt-1.5 block break-words text-[11px] leading-snug text-muted">{delta}</small>
     </Tag>
   );
 }
@@ -359,12 +359,12 @@ export function CopyChip({ value, label, className = '' }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1400);
     } catch {
-      // clipboard unavailable — full value stays visible via title tooltip
+      // clipboard unavailable — the full value stays visible and selectable
     }
   };
   return (
-    <span className={`inline-flex min-w-0 max-w-full items-center gap-1 ${className}`} title={label || text}>
-      <span className="min-w-0 flex-1 truncate tabular-nums">{label || text}</span>
+    <span className={`inline-flex min-w-0 max-w-full items-start gap-1 ${className}`} title={label || text}>
+      <span className="min-w-0 flex-1 break-all font-medium tabular-nums">{label || text}</span>
       <button
         type="button"
         onClick={copy}
@@ -377,6 +377,7 @@ export function CopyChip({ value, label, className = '' }) {
         }`}
       >
         {copied ? <Check size={11} /> : <Copy size={11} />}
+        {copied && <span className="sr-only">Copied</span>}
       </button>
     </span>
   );
@@ -456,11 +457,11 @@ export function SortableTh({
   const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
 
   return (
-    <th aria-sort={ariaSort} className={`whitespace-nowrap ${className}`}>
+    <th aria-sort={ariaSort} className={className}>
       <button
         type="button"
         onClick={() => onSort?.(sortKey, defaultDir)}
-        className={`group inline-flex items-center gap-1 uppercase tracking-wider transition hover:text-brand ${
+        className={`group inline-flex max-w-full items-center gap-1 text-left uppercase tracking-wider transition hover:text-brand ${
           active ? 'text-brand' : ''
         } ${align === 'right' ? 'justify-end' : ''}`}
       >
@@ -543,7 +544,7 @@ export function Toast({
       } ${style.wrap}`}
     >
       <Icon size={15} className={`shrink-0 ${style.iconCls}`} aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{message}</span>
+      <span className="min-w-0 flex-1 break-words">{message}</span>
       {onUndo && (
         <button
           type="button"

@@ -413,7 +413,7 @@ export function OverviewPage({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {s.agendaType === 'Demo' || s.agendaType === 'Class' ? (
-                            <span className="truncate text-xs font-semibold text-ink sm:text-[13px]">
+                            <span className="min-w-0 break-words text-xs font-semibold text-ink sm:text-[13px]">
                               <EntityHover
                                 kind={s.agendaType === 'Demo' ? 'demo' : 'student'}
                                 name={s.name || s.student}
@@ -444,7 +444,7 @@ export function OverviewPage({
                                   go('Attendance');
                                 }
                               }}
-                              className="truncate text-left text-xs font-semibold text-ink hover:text-brand hover:underline sm:text-[13px]"
+                              className="min-w-0 break-words text-left text-xs font-semibold text-ink hover:text-brand hover:underline sm:text-[13px]"
                             >
                               {s.name || s.student}
                             </button>
@@ -565,7 +565,7 @@ export function OverviewPage({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <b className="truncate text-xs font-semibold text-ink">{ev.title}</b>
+                        <b className="min-w-0 break-words text-xs font-semibold text-ink">{ev.title}</b>
                         <Badge status={ev.category}>{ev.category}</Badge>
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted">
@@ -727,7 +727,7 @@ export function OverviewPage({
                       <b className="block text-xs font-semibold text-ink group-hover:text-brand">
                         {item.title}
                       </b>
-                      <span className="mt-0.5 block truncate text-[11px] text-muted">{item.sub}</span>
+                      <span className="mt-0.5 block break-words text-[11px] text-muted">{item.sub}</span>
                     </div>
                     <ChevronRight size={15} className="text-muted transition group-hover:translate-x-0.5" />
                   </button>

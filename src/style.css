@@ -16,7 +16,9 @@
 }
 
 @layer base {
-  body { @apply bg-pale text-ink antialiased; }
+  html { overflow-x: clip; }
+  body { @apply bg-pale text-ink antialiased; overflow-x: clip; }
+  img, video, svg { max-width: 100%; }
   button { cursor: pointer; color: inherit; }
   button:disabled { cursor: not-allowed; opacity: .45; }
 }
