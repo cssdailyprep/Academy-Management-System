@@ -136,6 +136,7 @@ export const TABLE_PERMISSION_MAP = {
 export const PAGE_PERMISSION_MAP = {
   'Teacher Payouts': 'finance',
   'Payment Details': 'finance',
+  'Lead Messages': 'admissions',
   'Staff Access': '__admin',
   Settings: '__admin',
   'WhatsApp Inbox': 'messaging',
@@ -179,6 +180,7 @@ export const AI_ACTION_PERMISSION_MAP = {
   sync_database_audit: 'manageBackups',
   send_whatsapp_message: 'messaging',
   share_demo_view: '__signedIn',
+  prepare_lead_message: 'admissions',
 };
 
 export function aiActionPermissionKey(action) {

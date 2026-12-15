@@ -8,6 +8,7 @@ import {
   Bot,
   CalendarDays as CalendarDaysIcon,
   MessageCircle,
+  MessageSquareText,
   BookOpen,
   BookOpenText,
   CalendarDays,
@@ -124,6 +125,7 @@ import { IssuesPage } from './components/IssuesPage.jsx';
 import { FollowUpsPage } from './components/FollowUpsPage.jsx';
 import { PageIssueBanner } from './components/PageIssueBanner.jsx';
 import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
+import { LeadMessagesPage } from './components/LeadMessagesPage.jsx';
 import { CoursesPage } from './components/CoursesPage.jsx';
 import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
 import { RecordsPage } from './components/RecordsPage.jsx';
@@ -1567,6 +1569,7 @@ function App() {
         'Follow-ups',
         'Teacher Payouts',
         'Payment Details',
+        'Lead Messages',
         'Courses',
         'WhatsApp Inbox',
         'WhatsApp Bot',
@@ -1597,6 +1600,7 @@ function App() {
         [
           ['Enrollment Intake', ClipboardList],
           ['Leads', Users],
+          ['Lead Messages', MessageSquareText],
           ['Demos', Video],
           ['Follow-ups', PhoneCall],
           ['Students', GraduationCap],
@@ -1654,6 +1658,10 @@ function App() {
   const incompleteStudentsCount = useMemo(
     () => (data.students || []).filter((x) => x.status === 'Enrolled' && (!x.teacher || !x.time)).length,
     [data.students]
+  );
+  const newLeadsCount = useMemo(
+    () => (data.leads || []).filter((x) => !x.status || x.status === 'New').length,
+    [data.leads]
   );
   const scheduleConflicts = useMemo(() => getScheduleConflicts(data), [data]);
   const followUpPipeline = useMemo(() => getFollowUpPipeline(data, today), [data, today]);
@@ -1844,6 +1852,7 @@ function App() {
       'Students',
       'Courses',
       'Payment Details',
+      'Lead Messages',
       'Teachers',
       'Teacher Payouts',
       'Zoom Accounts',
@@ -3391,6 +3400,29 @@ function App() {
         text: `Could not copy automatically. Copy this demo link manually: ${url}`,
       };
     }
+    if (fx?.type === 'copy_lead_message') {
+      const p = fx.payload || {};
+      const text = String(p.text || '').trim();
+      if (!text) {
+        return {
+          ok: false,
+          error: 'empty message',
+          text: 'Could not copy the lead message — no message parts were selected. Open Lead Messages, tick at least one part, and try again.',
+        };
+      }
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        return {
+          ok: true,
+          text: `WhatsApp message for ${p.name || 'this lead'} copied — ready to paste. Adjust parts any time on the Lead Messages page.`,
+        };
+      }
+      return {
+        ok: false,
+        error: 'clipboard unavailable',
+        text: `Could not copy automatically. Open Lead Messages to copy the message for ${p.name || 'this lead'} manually.`,
+      };
+    }
     if (fx?.type === 'send_whatsapp') {
       const p = fx.payload || {};
       try {
@@ -4202,6 +4234,14 @@ function App() {
                           {mergedCourses.totalCount}
                         </span>
                       )}
+                      {label === 'Lead Messages' && newLeadsCount > 0 && (
+                        <span
+                          className="rounded-full bg-mint px-2 py-0.5 text-[10px] font-bold text-brand"
+                          title={`${newLeadsCount} new lead(s) waiting for a first WhatsApp message`}
+                        >
+                          {newLeadsCount}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -4692,6 +4732,10 @@ function App() {
 
           {page === 'Payment Details' && hasMemberPermission(member, 'finance', hasCloudAuth) && (
             <PaymentDetailsPage data={data} onNotify={setToast} askPrompt={askPrompt} />
+          )}
+
+          {page === 'Lead Messages' && hasMemberPermission(member, 'admissions', hasCloudAuth) && (
+            <LeadMessagesPage data={data} onNotify={setToast} askPrompt={askPrompt} go={go} />
           )}
 
           {page === 'WhatsApp Inbox' && hasMemberPermission(member, 'messaging', hasCloudAuth) && <WhatsAppInboxPage onNotify={setToast} initialTab="inbox" />}

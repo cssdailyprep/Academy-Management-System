@@ -19,6 +19,13 @@ import {
 } from './demoFilters.js';
 import { getCourseMetricsMap, getMergedCourseCatalog } from './courses.js';
 import {
+  LEAD_MESSAGE_SECTIONS,
+  buildLeadMessageText,
+  getNewLeads,
+  leadSectionText,
+  resolveLeadMessageIncludes,
+} from './leadMessages.js';
+import {
   ROLE_HELP,
   aiActionPermissionKey,
   blockedAiActions,
@@ -111,6 +118,17 @@ function resolveWhatsAppTarget(data, action = {}) {
   const number = String(direct || row?.whatsapp || row?.contact || row?.phone || row?.guardianWhatsapp || row?.parentContact || '').trim();
   return { name, number, row };
 }
+function resolveLeadTarget(data, action = {}) {
+  const byId = String(action.leadId || action.id || '').trim();
+  const nameHint = String(action.name || action.leadName || '').trim();
+  const leads = Array.isArray(data?.leads) ? data.leads : [];
+  const lead =
+    (byId && leads.find((l) => l.id === byId)) ||
+    (nameHint && leads.find((l) => normalize(l.name) === normalize(nameHint))) ||
+    null;
+  return { lead, name: String(lead?.name || nameHint || '').trim() };
+}
+
 function resolvePersonLabel(data, action = {}) {
   if (action.studentName) return action.studentName;
   if (action.name) return action.name;
@@ -419,6 +437,23 @@ export function aiDataSnapshot(data, context = {}) {
       demoId,
       notes,
     })),
+    leadMessages: {
+      page: 'Lead Messages',
+      newLeadsAwaitingMessage: getNewLeads(data).slice(0, 20).map(({ id, name, course, source, whatsapp, contact }) => ({
+        id,
+        name,
+        course,
+        source,
+        hasWhatsAppNumber: Boolean(String(whatsapp || contact || '').trim()),
+      })),
+      sections: LEAD_MESSAGE_SECTIONS.map(({ key, label }) => ({ key, label })),
+      templates: {
+        greeting: leadSectionText('greeting'),
+        courses: leadSectionText('courses'),
+        demo: leadSectionText('demo'),
+        payment: leadSectionText('payment'),
+      },
+    },
     zoom: cap(data.zoom, 120).map(({ id, person, type, status }) => ({ id, person, type, status })),
     zoomIntegration: {
       configured: Boolean(context.zoomConfigured),
@@ -622,6 +657,7 @@ RESPONSE STYLE (CRITICAL):
 - RELATED / SHARED STUDENTS RULE: Siblings, brothers/sisters, or cousins can record their family relation (relatedTo, relationType). If they study separately, keep the relation recorded and assign different teachers or separate 1-hour windows. Only when they explicitly study together with the same teacher at the exact same start time may they share a teacher — and only after asking the admin to confirm and including relatedTo, relationType, studyTogether:true, relationNotes, and sharedConfirmed:true.
 - DEMO STATUS & ENROLLMENT COMPLETENESS RULE: Every demo's status must be maintained (update past Scheduled demos to Done, Successful, No show, Not joining, or Cancelled). Fee, paymentAmount, plan (classes per week), and days may be pre-captured on a demo optionally, and are REQUIRED upon enrollment along with confirmed payment (Paid/Free) and personal email (optional on demos/follow-ups; missing email on an Enrolled student opens a Medium-priority task until added). Any unconfirmed/partial payment or missing enrollment field automatically creates open tasks in Tasks.
 - DEMO DATE FILTERS & VIEW-ONLY LINKS: The Demos page has instant Today (demo date = today PKT), Tomorrow (demo date = tomorrow PKT), and Upcoming (demo date after today) filters - answer from snapshot demoViews/demoDateFilterCounts and always name the students. When the admin asks for a copyable/demo view link for today, tomorrow, or upcoming demos, use the share_demo_view action below: it copies a link that opens the Demos page with the same status/date/search filters and works signed-out in view-only mode (no login needed, nothing editable). Never invent a demo link in prose; if the action cannot run the browser will say so clearly.
+- LEAD MESSAGES (NEW LEADS ON WHATSAPP): The Lead Messages page (sidebar, under Admissions & Students, admissions access only) holds ready WhatsApp copy-paste parts for new leads — greeting, course info, free-demo booking details, and payment info (monthly fee plans). Snapshot leadMessages lists new leads awaiting a first message (newLeadsAwaitingMessage) and the exact template texts (templates) — always name the lead properly when mentioning them. When the admin asks you to message a new lead, prepare the intro message, or copy/send the course or fee info for a lead, use prepare_lead_message with that lead's leadId or exact name and the parts to include (all four parts by default; set a part to false to leave it out, e.g. fees only or no fees). Never invent different course or fee wording — the action builds the message from the snapshot templates. If the named lead cannot be found, say so clearly instead of claiming the message is ready.
 - FOLLOW-UPS & PAYMENT GATE RULE: Committed or post-demo students who have NOT paid yet (payment not Paid or Free) must NEVER be placed into active Enrolled Students (so missing teacher/timing/timetable tasks are not created for unpaid leads). Keep them in Follow-ups (status "Follow-up") until payment is confirmed as Paid or Free, then promote via confirm_payment_and_enroll.
 - PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}. Every update or deletion synchronously updates all linked tables and tasks.
 - COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).
@@ -693,6 +729,8 @@ Supported action schemas:
   {"action":"send_zoom_links","meetingId":"ZM-...","recipients":["student","teacher"]}
 - Copy a view-only demo link for the current filters, or for Today / Tomorrow / Upcoming demos (optionally narrowed by status, teacher, course, or search text). The link opens signed-out viewers straight into Demos with the same filters, view-only:
   {"action":"share_demo_view","when":"today|tomorrow|upcoming|","status":"Pending|Past|Enrolled|Cancelled|All","teacher":"Exact teacher name","course":"Exact course name","query":"search text"}
+- Prepare and copy the ready WhatsApp intro message for a new lead with the chosen parts (greeting / courses / demo booking details / payment fee info — omitted parts default to included, set false to leave one out; the message is copied ready to paste, nothing is sent or saved):
+  {"action":"prepare_lead_message","leadId":"L-...","name":"Exact lead name","includeGreeting":true,"includeCourses":true,"includeDemoDetails":true,"includePayment":true}
 
 PHONE NUMBER UPDATES: A person's number lives only in "contact" (contact number) and "whatsapp" (WhatsApp number). Never invent keys like "number", "phone", or "mobile" in a patch - put one given number in both contact and whatsapp unless the admin says they differ.
 
@@ -1622,6 +1660,17 @@ export function describeAiAction(action, data) {
     const label = when ? `${when} demos` : 'current demo filters';
     return [`Copy the view-only demo link for ${label}${status !== 'All' ? ` (${status})` : ''}${action.teacher ? ` with teacher ${action.teacher}` : ''}${action.course ? ` in ${action.course}` : ''} — signed-out viewers can open it without signing in`];
   }
+  if (action.action === 'prepare_lead_message') {
+    const { name } = resolveLeadTarget(data, action);
+    const parts = LEAD_MESSAGE_SECTIONS.filter((s) => resolveLeadMessageIncludes(action)[s.key]).map(
+      (s) => s.label
+    );
+    return [
+      `Copy the WhatsApp lead message for ${name || 'this lead'}${
+        parts.length ? ` (${parts.join(' + ')})` : ' (no parts selected)'
+      } — ready to paste, nothing is sent`,
+    ];
+  }
   if (action.action === 'mark_attendance') {
     const sess = resolveSessionTarget(data, action);
     const target = sess?.name || action.studentName || 'selected class';
@@ -1938,6 +1987,38 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
       sideEffect: {
         type: 'copy_demo_link',
         payload: { when, status, teacher, course, query: queryText, count: matched.length },
+      },
+    };
+  }
+
+  if (action.action === 'prepare_lead_message') {
+    const { lead, name } = resolveLeadTarget(data, action);
+    const askedForLead = Boolean(String(action.leadId || action.id || action.name || action.leadName || '').trim());
+    if (!lead && askedForLead) {
+      return {
+        ok: false,
+        data,
+        summary: `Could not find a lead named ${name || 'with that name'} in Leads, so no message was prepared. Check the exact lead name or pick the lead on the Lead Messages page.`,
+      };
+    }
+    const include = resolveLeadMessageIncludes(action);
+    const recipientName = lead?.name || String(action.recipientName || action.name || '').trim();
+    const text = buildLeadMessageText({ name: recipientName, include });
+    if (!text) {
+      return {
+        ok: false,
+        data,
+        summary: 'No message parts were selected, so nothing was copied. Include at least one part — greeting, course info, demo details, or payment info.',
+      };
+    }
+    const parts = LEAD_MESSAGE_SECTIONS.filter((s) => include[s.key]).map((s) => s.label);
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy the WhatsApp message for ${recipientName || 'this lead'} (${parts.join(' + ')}). Nothing is sent — paste it into the lead's WhatsApp chat, or adjust the parts on Lead Messages.`,
+      sideEffect: {
+        type: 'copy_lead_message',
+        payload: { leadId: lead?.id || '', name: recipientName || lead?.name || '', text },
       },
     };
   }

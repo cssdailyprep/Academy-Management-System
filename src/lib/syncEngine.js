@@ -6533,6 +6533,40 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
       break;
     }
 
+    case 'Lead Messages': {
+      const newLeads = (data.leads || []).filter((l) => !l.status || l.status === 'New');
+      if (newLeads.length > 0) {
+        push({
+          id: 'leadmsg-new-leads',
+          severity: 'warning',
+          badge: 'New Leads',
+          title: `${newLeads.length} new lead${newLeads.length === 1 ? '' : 's'} waiting for a first WhatsApp message`,
+          detail: `${newLeads
+            .slice(0, 4)
+            .map((l) => l.name)
+            .join(', ')}${newLeads.length > 4 ? ` and ${newLeads.length - 4} more` : ''} — copy the ready intro below or open the lead.`,
+          fixLabel: 'Open Leads',
+          action: { type: 'go', page: 'Leads' },
+        });
+        const withoutNumber = newLeads.filter((l) => !(l.whatsapp || l.contact));
+        if (withoutNumber.length > 0) {
+          push({
+            id: 'leadmsg-no-whatsapp',
+            severity: 'warning',
+            badge: 'No Number',
+            title: `${withoutNumber.length} new lead${withoutNumber.length === 1 ? '' : 's'} without a WhatsApp number`,
+            detail: `${withoutNumber
+              .slice(0, 3)
+              .map((l) => l.name)
+              .join(', ')} — add a WhatsApp number in Leads so the message can open in WhatsApp directly.`,
+            fixLabel: 'Add Number',
+            action: { type: 'edit_record', table: 'leads', record: withoutNumber[0] },
+          });
+        }
+      }
+      break;
+    }
+
     case 'Courses': {
       for (const stu of enrolledStudents.filter((s) => !s.course).slice(0, 4)) {
         push({
