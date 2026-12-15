@@ -182,49 +182,20 @@ import {
   visibleConversations,
 } from './lib/chatHistory.js';
 
-function readStore() {
-  try {
-    const x = JSON.parse(localStorage.getItem('syb_academy_v1'));
-    if (x?.data && (x.data.version || 1) >= 3) {
-      return { data: hydrateAndRepairData(x.data), mode: x.mode || 'local' };
-    }
-  } catch {
-    // Fall back to seed
-  }
-  return { data: hydrateAndRepairData(seed), mode: 'local' };
-}
-
-// ── Shared database safety ────────────────────────────────────────────────
-// The academy payload lives in Supabase, but every device also keeps a copy
-// in localStorage so work is never lost to a bad connection. These helpers
-// make the shared copy authoritative without ever silently discarding work
-// that exists on only one device.
-const CLOUD_BASE_KEY = 'syb_cloud_base_v1';
-const CLOUD_BASE_MAX_CHARS = 2_500_000; // keep well inside the usual 5 MB quota
-
+// ── Database-only data ────────────────────────────────────────────────────
+// The shared Supabase database is the ONLY store for academy data: every
+// create/read/update/delete goes to the `academy_state` row and is loaded
+// back from there. Nothing academy-related is read from or written to
+// localStorage (UI preferences such as chat layout/theme may still use it —
+// they are not academy data and never affect records). The optimistic-
+// concurrency base below is kept in memory only for this session.
 function readCloudBase() {
-  try {
-    const raw = localStorage.getItem(CLOUD_BASE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (parsed && parsed.payload && typeof parsed.updatedAt === 'string') return parsed;
-  } catch {
-    // Corrupt or unavailable storage: treat as "no common base".
-  }
   return null;
 }
 
-function writeCloudBase(payload, updatedAt) {
-  if (!payload || !updatedAt) return;
-  try {
-    const text = JSON.stringify({ updatedAt, payload });
-    if (text.length > CLOUD_BASE_MAX_CHARS) {
-      localStorage.removeItem(CLOUD_BASE_KEY);
-      return;
-    }
-    localStorage.setItem(CLOUD_BASE_KEY, text);
-  } catch {
-    // Quota/privacy errors must never break saving; the in-memory base stays.
-  }
+function writeCloudBase() {
+  // In-memory only: the base snapshot lives in cloudBaseRef for this
+  // session. Deliberately no localStorage write — the database is truth.
 }
 
 function downloadAcademyBackup(data, tag = 'device-copy') {
@@ -835,23 +806,16 @@ function App() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  // Login-only access: there is NO preview mode and NO signed-out demo-view
+  // anymore. Without an authorized sign-in the app shows only the login
+  // screen — no academy data is ever rendered from a direct link.
   const [previewMode, setPreviewMode] = useState(false);
   const [demoDateFilter, setDemoDateFilter] = useState(() => readDemoLinkFromLocation(window.location).dateFilter);
   const [demoViewState, setDemoViewState] = useState({ loading: false, error: '', demos: [], today: todayISO(), loaded: false });
 
-  // A signed-in user is never in Preview mode. Demo view-only links briefly
-  // turn Preview on so signed-out visitors can look without logging in; the
-  // moment they (or anyone) sign in, Preview must switch itself off or the
-  // "Sign in to add, edit, or delete" banner lies to a signed-in user.
-  useEffect(() => {
-    if (authState.user) setPreviewMode(false);
-  }, [authState.user]);
-
-  // Single way to leave Preview (view-only) mode: turn Preview off AND drop
-  // any demo-view hash params so a signed-out demo link can't bounce the
-  // user straight back into the view-only demos page instead of sign-in.
+  // Single way to go to sign-in: drop any demo-view hash params so a copied
+  // demo link can never bounce a signed-out visitor into the app.
   const enterLogin = () => {
-    setPreviewMode(false);
     try {
       const link = readDemoLinkFromLocation(window.location);
       if (link.isDemoLink) {
@@ -989,6 +953,17 @@ function App() {
           setCloudError(result.error || 'Could not reach the shared database.');
           setSync('Could not save');
           scheduleCloudRetry();
+          // Database-only CRUD: a change that did not save must not linger
+          // as a local-only copy. Roll the in-memory view back to the last
+          // verified database payload so the DB stays the only truth.
+          const base = cloudBaseRef.current;
+          if (base?.payload && !result.retry) {
+            setData(hydrateAndRepairData(base.payload));
+            setToast(
+              'This change could not be saved to the database, so it was undone. Please check your connection and try again.',
+              { kind: 'error' }
+            );
+          }
         }
         return result;
       });
@@ -1127,14 +1102,11 @@ function App() {
   };
   loadCloudRef.current = loadCloud;
 
-  // Persist locally on every data update
-  useEffect(() => {
-    try {
-      localStorage.setItem('syb_academy_v1', JSON.stringify({ data, mode: store.mode }));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [data, store.mode]);
+  // Database-only: academy data is NEVER persisted to localStorage. The
+  // in-memory `data` state is a working view of the shared database row;
+  // the debounced cloud save below is the single write path, and the
+  // rollback effect right after it restores the database copy whenever a
+  // save fails, so the database always stays the source of truth.
 
   // Initialize Supabase Auth & Load Cloud State
   useEffect(() => {
@@ -1362,6 +1334,45 @@ function App() {
   const canEdit = canEditData(member, hasCloudAuth);
   const isAdmin = canManageStaff(member);
   const canSeeAllHistories = canViewAllHistories(member);
+  // Authorized-only access: a signed-in Supabase user is NOT enough — the
+  // account must exist as an Active row in academy_members (managed by an
+  // Admin on Staff Access). Anyone else (no member row, Disabled/Invited)
+  // is signed out to the login screen and can never see academy data.
+  // While the member row is still loading we treat the user as not yet
+  // authorized, so no data flashes before the check completes.
+  const isAuthorizedMember = Boolean(
+    hasCloudAuth &&
+      authState.user &&
+      authState.member &&
+      String(authState.member.status || '') === 'Active' &&
+      ['Admin', 'Manager', 'Attendance', 'Teacher', 'Viewer'].includes(
+        String(authState.member.role || '')
+      )
+  );
+  const authBlockedRef = useRef('');
+  useEffect(() => {
+    if (!hasCloudAuth || !authState.user) {
+      authBlockedRef.current = '';
+      return;
+    }
+    if (isAuthorizedMember) {
+      authBlockedRef.current = '';
+      return;
+    }
+    // Member row loaded but missing/disabled: sign this account out.
+    if (authState.member === null && authState.user) return; // still loading
+    const blockKey = `${authState.user.id}:${authState.member?.status || 'none'}`;
+    if (authBlockedRef.current === blockKey) return;
+    authBlockedRef.current = blockKey;
+    const isDisabled = String(authState.member?.status || '') !== 'Active';
+    setAuthState((s) => ({
+      ...s,
+      error: isDisabled
+        ? 'This account has been disabled. Please contact your administrator.'
+        : 'This account is not authorized for the academy desk. Only accounts created by an administrator in Staff Access can sign in.',
+    }));
+    backend?.auth.signOut().catch(() => {});
+  }, [hasCloudAuth, authState.user, authState.member, isAuthorizedMember, backend]);
   const permissions = useMemo(
     () => ({
       member,
@@ -1722,13 +1733,13 @@ function App() {
 
   useEffect(() => {
     const link = readDemoLinkFromLocation(window.location);
-    if (!link.isDemoLink || authState.user) return;
-    setPreviewMode(true);
+    if (!link.isDemoLink) return;
+    // Login-only: a demo link opened signed-out lands on the login screen
+    // (preserving its filters for after sign-in) — it never shows data.
     setPage('Demos');
     setDemoDateFilter(link.dateFilter);
     setFilter(link.statusFilter);
     setQuery(link.query);
-    void loadDemoView();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1740,20 +1751,16 @@ function App() {
       setDemoDateFilter(link.dateFilter);
       setFilter(link.statusFilter);
       setQuery(link.query);
-      if (!authState.user) {
-        setPreviewMode(true);
-        void loadDemoView();
-      }
+      // Signed-out visitors stay on the login screen regardless of the hash.
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [authState.user, loadDemoView]);
 
-  // Signed-out demo links (#demos?when=today) should use fresh server data,
-  // not whatever happens to be cached in this browser's local storage.
-  const isSignedOutDemoView = Boolean(
-    backend && !authState.user && previewMode && readDemoLinkFromLocation(window.location).isDemoLink
-  );
+  // Login-only access: signed-out visitors never enter the app, so there is
+  // no signed-out demo view anymore. Kept as a constant false so any legacy
+  // references stay read-only/inert instead of leaking data.
+  const isSignedOutDemoView = false;
   const effectiveData = isSignedOutDemoView
     ? { ...data, demos: demoViewState.demos, teachers: demoViewState.teachers || data.teachers }
     : data;
@@ -4017,10 +4024,10 @@ function App() {
   }
 
   const currentDemoLink = readDemoLinkFromLocation(window.location);
-  const signedOutDemoLink = Boolean(backend && !authState.user && currentDemoLink.isDemoLink);
+  const signedOutDemoLink = false;
 
   const isSignedOutDemoViewMode = Boolean(
-    backend && !authState.user && previewMode && page === 'Demos' && currentDemoLink.isDemoLink
+    backend && authState.user && !isAuthorizedMember && page === 'Demos' && currentDemoLink.isDemoLink
   );
 
   if (isSignedOutDemoViewMode) {
@@ -4056,7 +4063,24 @@ function App() {
     );
   }
 
-  if (backend && !authState.user && !previewMode && !signedOutDemoLink) {
+  // Login-only: without an authorized sign-in there is no app at all — no
+  // preview, no demo-view, no direct-link data. While the member row loads
+  // (user present, member not yet checked) show a neutral connecting state
+  // so no academy data can flash before authorization completes.
+  if (backend && authState.user && !authState.member && !passwordRecovery) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-10">
+        <div className="flex items-center gap-2.5 text-xs text-muted">
+          <LoaderCircle className="animate-spin text-brand" size={18} /> Checking your access…
+        </div>
+        <div className="mt-6">
+          <TableSkeleton rows={6} cols={4} />
+        </div>
+      </div>
+    );
+  }
+
+  if (backend && (!authState.user || !isAuthorizedMember) && !passwordRecovery) {
     return (
       <LoginScreen
         email={loginEmail}
@@ -4065,7 +4089,7 @@ function App() {
         setPassword={setLoginPassword}
         busy={loginBusy}
         error={authState.error}
-        onPreview={() => setPreviewMode(true)}
+        onPreview={null}
         onForgotPassword={async (resetEmail) => {
           const { error } = await backend.auth.resetPasswordForEmail(resetEmail, {
             redirectTo: window.location.origin + window.location.pathname,
@@ -4583,20 +4607,8 @@ function App() {
 
         {/* Active Page Body */}
         <div className="mx-auto max-w-[1440px] px-4 pb-32 pt-5 sm:px-7 sm:pt-7 lg:pb-24">
-          {previewMode && !authState.user && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">
-              <span>
-                Preview mode: you can view and copy information. Sign in to add, edit, or delete.
-              </span>
-              <button
-                type="button"
-                onClick={enterLogin}
-                className="rounded-lg border border-gold/30 bg-white px-3 py-1 text-[11px] font-semibold text-[#755d34]"
-              >
-                Sign in to sync
-              </button>
-            </div>
-          )}
+          {/* Login-only access: no preview banner — signed-out visitors only
+              ever see the login screen, never the app shell. */}
 
           <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
           <SyncStatusBanner
@@ -5544,14 +5556,7 @@ function LoginScreen({
                   )}
                 </button>
               </form>
-              {onPreview && (
-                <button
-                  className="mt-4 w-full text-center text-[12px] font-semibold text-brand-2 underline-offset-2 hover:underline"
-                  onClick={onPreview}
-                >
-                  Continue without signing in (preview only)
-                </button>
-              )}
+              {/* Login-only: no preview/continue-without-signing-in option. */}
               <p className="mt-6 border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
                 New accounts are created by your administrator in Staff Access. Public sign-up is
                 disabled.

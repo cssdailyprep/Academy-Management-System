@@ -1,3 +1,9 @@
+-- DEPRECATED — DO NOT RUN. Login-only access is now enforced: the app has
+-- no signed-out preview/demo-view, and /api/demo-view requires an Active
+-- academy member session. This file is kept only as a record of the old
+-- optional fallback; running it would reopen public anon reads and must
+-- NOT be applied. See supabase/role-rls.sql for the current policies.
+--
 -- OPTIONAL fallback for the view-only demo link (/api/demo-view).
 --
 -- Production setup (recommended): set SUPABASE_SERVICE_ROLE_KEY as a

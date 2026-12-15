@@ -36,24 +36,52 @@ export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
-export async function onRequestGet({ env }) {
+// Login-only access: this endpoint no longer serves demo data to
+// signed-out visitors. It only responds to a valid Supabase session whose
+// user is an Active academy member — the same rule as the app itself.
+async function requireActiveMember(request, env) {
   const { supabaseUrl, anonKey, serviceRoleKey } = resolveSupabaseEnv(env);
-  if (!supabaseUrl || (!anonKey && !serviceRoleKey)) {
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) return null;
+  const token = String(request.headers.get('authorization') || '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+  if (!token) return null;
+  try {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+    });
+    if (!userRes.ok) return null;
+    const user = await userRes.json().catch(() => null);
+    if (!user?.id) return null;
+    const memberRes = await fetch(
+      `${supabaseUrl}/rest/v1/academy_members?user_id=eq.${encodeURIComponent(
+        user.id
+      )}&select=role,status`,
+      { headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` } }
+    );
+    const rows = memberRes.ok ? await memberRes.json().catch(() => []) : [];
+    const member = Array.isArray(rows) ? rows[0] : null;
+    if (!member || String(member.status || '') !== 'Active') return null;
+    return user;
+  } catch {
+    return null;
+  }
+}
+
+export async function onRequestGet({ request, env }) {
+  const member = await requireActiveMember(request, env);
+  if (!member) {
     return jsonResponse(
-      {
-        error:
-          'Demo view link service is not configured yet. Please ask the administrator to connect the academy workspace first.',
-      },
-      503
+      { error: 'Sign in with an authorized academy account to view demos.' },
+      401
     );
   }
 
-  // Preferred: service-role key (server-only secret) reads the shared state
-  // directly. Fallback: the anon key, which only works when an "anon can read"
-  // RLS policy exists (see supabase/demo-view-policy.sql) - try it only when
-  // no service-role key is set, so production never accidentally depends on it.
-  const key = serviceRoleKey || anonKey;
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const { supabaseUrl, serviceRoleKey } = resolveSupabaseEnv(env);
+  const headers = {
+    apikey: serviceRoleKey,
+    Authorization: `Bearer ${serviceRoleKey}`,
+  };
 
   let res;
   try {
@@ -66,13 +94,8 @@ export async function onRequestGet({ env }) {
   }
 
   if (!res.ok) {
-    // If the anon fallback was rejected by RLS, say so plainly instead of
-    // leaking row-level-security details.
     return jsonResponse(
-      {
-        error:
-          'Demo view is not available yet. Please ask the administrator to enable the view-only demo link (see SETUP.md).',
-      },
+      { error: 'Demo data could not be loaded. Please try again.' },
       res.status === 401 || res.status === 403 ? 503 : res.status
     );
   }

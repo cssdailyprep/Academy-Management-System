@@ -35,7 +35,7 @@ create table if not exists public.academy_members (
   user_id uuid primary key references auth.users(id) on delete cascade,
   email text not null unique,
   name text not null,
-  role text not null check (role in ('Admin','Manager','Attendance','Viewer')),
+  role text not null check (role in ('Admin','Manager','Attendance','Teacher','Viewer')),
   status text not null default 'Active' check (status in ('Active','Disabled','Invited')),
   permissions jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
