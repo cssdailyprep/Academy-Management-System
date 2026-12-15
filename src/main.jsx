@@ -99,6 +99,7 @@ import {
   upsertRecord,
 } from './lib/syncEngine.js';
 import { getMergedCourseCatalog } from './lib/courses.js';
+import { deepEqual, describeAcademyData, mergeAcademyData, summarizeDifference } from './lib/syncMerge.js';
 import {
   executeAiAction,
   extractZoomAccountsFromText,
@@ -187,6 +188,53 @@ function readStore() {
   return { data: hydrateAndRepairData(seed), mode: 'local' };
 }
 
+// ── Shared database safety ────────────────────────────────────────────────
+// The academy payload lives in Supabase, but every device also keeps a copy
+// in localStorage so work is never lost to a bad connection. These helpers
+// make the shared copy authoritative without ever silently discarding work
+// that exists on only one device.
+const CLOUD_BASE_KEY = 'syb_cloud_base_v1';
+const CLOUD_BASE_MAX_CHARS = 2_500_000; // keep well inside the usual 5 MB quota
+
+function readCloudBase() {
+  try {
+    const raw = localStorage.getItem(CLOUD_BASE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && parsed.payload && typeof parsed.updatedAt === 'string') return parsed;
+  } catch {
+    // Corrupt or unavailable storage: treat as "no common base".
+  }
+  return null;
+}
+
+function writeCloudBase(payload, updatedAt) {
+  if (!payload || !updatedAt) return;
+  try {
+    const text = JSON.stringify({ updatedAt, payload });
+    if (text.length > CLOUD_BASE_MAX_CHARS) {
+      localStorage.removeItem(CLOUD_BASE_KEY);
+      return;
+    }
+    localStorage.setItem(CLOUD_BASE_KEY, text);
+  } catch {
+    // Quota/privacy errors must never break saving; the in-memory base stays.
+  }
+}
+
+function downloadAcademyBackup(data, tag = 'device-copy') {
+  try {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `syb-academy-${tag}-${todayISO()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function copyToClipboard(text) {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -214,6 +262,115 @@ async function copyToClipboard(text) {
 
 // Horoscope-free view-only shell used for signed-out demo links. It must
 // never offer editing: every control here is read-only by construction.
+// Plain-language connection banner. The academy admin must always be able
+// to tell whether work is going to the shared database or staying on this
+// device only - the previous UI hid that behind a small sidebar dot.
+function SyncStatusBanner({
+  backendAvailable,
+  authReady,
+  signedIn,
+  sync,
+  cloudError,
+  decision,
+  onRetry,
+  onResolve,
+  onDownloadLocal,
+}) {
+  if (decision) {
+    const onlineSaved = decision.remoteUpdatedAt ? new Date(decision.remoteUpdatedAt).toLocaleString() : '';
+    const diff = summarizeDifference(decision.local, decision.remote);
+    return (
+      <div className="mb-4 rounded-xl border border-brand/30 bg-mint/40 px-4 py-3 text-xs text-ink">
+        <b className="block text-sm font-semibold">Two different copies of the academy data were found</b>
+        <p className="mt-1 leading-relaxed text-muted">
+          This device has {describeAcademyData(decision.local)}. The shared database has{' '}
+          {describeAcademyData(decision.remote)}
+          {onlineSaved ? ` (last saved ${onlineSaved})` : ''}. Choose the copy that holds your
+          latest work - the other one is downloaded as a backup file first, so nothing is lost.
+        </p>
+        <div className="mt-1.5 grid gap-0.5 text-[11px] text-muted">
+          {diff.localOnly.length > 0 && <span>Only on this device: {diff.localOnly.join(', ')}</span>}
+          {diff.remoteOnly.length > 0 && <span>Only online: {diff.remoteOnly.join(', ')}</span>}
+          {diff.changed.length > 0 && <span>Changed on both sides: {diff.changed.join(', ')}</span>}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onResolve('device')}
+            className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white"
+          >
+            Use this device’s data
+            <span className="ml-1 font-normal text-white/75">(send it online)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onResolve('online')}
+            className="rounded-lg border border-brand/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-brand"
+          >
+            Use online data
+            <span className="ml-1 font-normal text-brand/60">(keep the shared copy)</span>
+          </button>
+          <button
+            type="button"
+            onClick={onDownloadLocal}
+            className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-brand underline decoration-brand/30 underline-offset-2"
+          >
+            Download this device’s copy first
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (authReady && !backendAvailable) {
+    return (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">
+        <span>
+          <b className="font-semibold">This device only:</b> the shared database is not connected, so
+          changes stay in this browser. Sign in on a connected deployment to share them with the team.
+        </span>
+        <button
+          type="button"
+          onClick={onDownloadLocal}
+          className="rounded-lg border border-gold/30 bg-white px-3 py-1 text-[11px] font-semibold text-[#755d34]"
+        >
+          Save backup
+        </button>
+      </div>
+    );
+  }
+
+  if (signedIn && (sync === 'Could not save' || sync === 'Could not load')) {
+    return (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/5 px-4 py-2.5 text-xs text-danger">
+        <span>
+          <b className="font-semibold">Not saved online:</b>{' '}
+          {cloudError || 'the shared database could not be reached.'} Changes are kept on this
+          device and retried automatically.
+        </span>
+        <span className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={onDownloadLocal}
+            className="rounded-lg border border-danger/30 bg-white px-3 py-1 text-[11px] font-semibold text-danger"
+          >
+            Save backup
+          </button>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-lg bg-danger px-3 py-1 text-[11px] font-semibold text-white"
+          >
+            Retry now
+          </button>
+        </span>
+      </div>
+    );
+  }
+
+  return null;
+}
+
 function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, statusFilter, onStatusFilterChange, query, onQueryChange, loading, error, onRetry, onSignIn }) {
   const [copied, setCopied] = useState(false);
   const tomorrow = shiftDate(today, 1);
@@ -748,7 +905,280 @@ function App() {
   const [zoomStatus, setZoomStatus] = useState({ configured: false, loading: true, account: null });
   const [staffDirectoryState, setStaffDirectoryState] = useState({ loading: false, error: '' });
   const lastSavedAtRef = useRef(0);
-  const skipNextUploadRef = useRef(false);
+  const cloudBaseRef = useRef(null); // last shared copy this device knew: { payload, updatedAt }
+  const cloudWritableRef = useRef(false); // uploads only after a verified cloud load
+  const [cloudWritable, setCloudWritable] = useState(false);
+  const [syncDecision, setSyncDecision] = useState(null); // local + online copies differ, admin choice needed
+  const [cloudError, setCloudError] = useState('');
+  const cloudLoadingRef = useRef(false);
+  const saveChainRef = useRef(Promise.resolve());
+  const retryTimerRef = useRef(null);
+  const retryCountRef = useRef(0);
+  const loadedUserIdRef = useRef('');
+  const loadCloudRef = useRef(null);
+  const backendRef = useRef(null);
+  backendRef.current = backend;
+  const authUserRef = useRef(null);
+  authUserRef.current = authState.user;
+
+  const markCloudWritable = (value) => {
+    cloudWritableRef.current = value;
+    setCloudWritable(value);
+  };
+
+  const rememberCloudBase = (payload, updatedAt) => {
+    if (!payload || !updatedAt) return;
+    cloudBaseRef.current = { payload, updatedAt };
+    writeCloudBase(payload, updatedAt);
+  };
+
+  const scheduleCloudRetry = () => {
+    if (retryTimerRef.current || retryCountRef.current >= 6) return;
+    const delay = Math.min(30000, 2000 * 2 ** retryCountRef.current);
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      retryCountRef.current += 1;
+      void loadCloudRef.current?.();
+    }, delay);
+  };
+
+  // Low-level write with optimistic concurrency: a device may only replace
+  // the exact shared version it last saw. If another device saved meanwhile,
+  // both versions are merged instead of one silently overwriting the other.
+  const writeCloud = async (payload) => {
+    const client = backendRef.current;
+    if (!client || !authUserRef.current) return { ok: false, error: 'Sign in required.' };
+    const base = cloudBaseRef.current;
+    const now = new Date().toISOString();
+
+    if (base?.updatedAt) {
+      const { data: rows, error } = await client
+        .from('academy_state')
+        .update({ payload, updated_at: now })
+        .eq('id', 'main')
+        .eq('updated_at', base.updatedAt)
+        .select('updated_at');
+      if (error) return { ok: false, error: error.message };
+      if (rows?.length) {
+        rememberCloudBase(payload, rows[0].updated_at);
+        return { ok: true };
+      }
+    }
+
+    // 0 rows: the row is missing, the shared copy changed, or this account may
+    // not write. Read it back and decide instead of forcing an overwrite.
+    const { data: record, error: readError } = await client
+      .from('academy_state')
+      .select('payload, updated_at')
+      .eq('id', 'main')
+      .maybeSingle();
+    if (readError) return { ok: false, error: readError.message };
+
+    if (!record) {
+      const { data: inserted, error: insertError } = await client
+        .from('academy_state')
+        .insert({ id: 'main', payload, updated_at: now })
+        .select('updated_at')
+        .maybeSingle();
+      if (insertError) {
+        if (/duplicate|unique/i.test(insertError.message || '')) {
+          return { ok: false, error: 'Another device created the shared data at the same moment. Retrying…', retry: true };
+        }
+        return { ok: false, error: insertError.message };
+      }
+      rememberCloudBase(payload, inserted?.updated_at || now);
+      return { ok: true };
+    }
+
+    const remote = record.payload || {};
+    const merged = base?.payload ? mergeAcademyData(base.payload, payload, remote) : payload;
+    const { data: rows, error: writeError } = await client
+      .from('academy_state')
+      .update({ payload: merged, updated_at: new Date().toISOString() })
+      .eq('id', 'main')
+      .eq('updated_at', record.updated_at)
+      .select('updated_at');
+    if (writeError) return { ok: false, error: writeError.message };
+    if (!rows?.length) {
+      return {
+        ok: false,
+        error:
+          'Could not save to the shared database. Another device may have saved at the same moment, or this account may not have write access.',
+        retry: true,
+      };
+    }
+    rememberCloudBase(merged, rows[0].updated_at);
+    if (!deepEqual(merged, payload)) {
+      // Other people's changes were merged into what we saved. Bring them into
+      // this tab too, re-applying edits made after the snapshot was taken.
+      setData((current) => hydrateAndRepairData(mergeAcademyData(payload, current, merged)));
+    }
+    return { ok: true };
+  };
+
+  const queueCloudSave = (payload) => {
+    saveChainRef.current = saveChainRef.current
+      .catch(() => {})
+      .then(async () => {
+        if (!cloudWritableRef.current) return { ok: false, error: 'Not connected to the shared database yet.' };
+        setSync('Saving…');
+        const result = await writeCloud(payload);
+        if (result.ok) {
+          retryCountRef.current = 0;
+          setCloudError('');
+          setSync('All changes saved');
+        } else {
+          setCloudError(result.error || 'Could not reach the shared database.');
+          setSync('Could not save');
+          scheduleCloudRetry();
+        }
+        return result;
+      });
+    return saveChainRef.current;
+  };
+
+  // Load the shared copy without ever discarding work that exists only on
+  // this device. A failed read keeps everything local and retries; a device
+  // with no common base asks the admin instead of guessing.
+  const loadCloud = async () => {
+    const client = backendRef.current;
+    const user = authUserRef.current;
+    if (!client) return;
+    if (!user) {
+      setStore((s) => ({ ...s, mode: 'local' }));
+      setSync('Offline mode');
+      setCloudLoaded(true);
+      return;
+    }
+    if (cloudLoadingRef.current) return;
+    cloudLoadingRef.current = true;
+    setCloudLoaded(false);
+    try {
+      const { data: record, error } = await client
+        .from('academy_state')
+        .select('payload, updated_at')
+        .eq('id', 'main')
+        .maybeSingle();
+      if (error) {
+        // A failed read must NEVER be treated as "no shared data": uploading
+        // the local copy here would overwrite newer work from other devices.
+        markCloudWritable(false);
+        setSync('Could not load');
+        setCloudError(error.message || 'Could not reach the shared database.');
+        setStore((s) => ({ ...s, mode: 'local' }));
+        setToast(
+          `Could not load the shared academy data (${error.message || 'connection problem'}). This device keeps working and will retry.`,
+          { kind: 'error' }
+        );
+        scheduleCloudRetry();
+        return;
+      }
+      retryCountRef.current = 0;
+
+      if (!record?.payload) {
+        // Nothing online yet: publish this device's data as the shared copy.
+        markCloudWritable(true);
+        setStore((s) => ({ ...s, mode: 'cloud' }));
+        const result = await writeCloud(dataRef.current);
+        if (result.ok) {
+          setSync('All changes saved');
+          setToast('Academy data saved online');
+        } else {
+          setSync('Could not save');
+          setCloudError(result.error || '');
+          scheduleCloudRetry();
+        }
+        return;
+      }
+
+      const remoteRaw = record.payload;
+      const remote = hydrateAndRepairData(remoteRaw);
+      const local = dataRef.current;
+      const base = cloudBaseRef.current || readCloudBase();
+      const remoteVersion = remoteRaw.version || 1;
+
+      // Keep the shared copy in step with the current schema first.
+      let sharedUpdatedAt = record.updated_at;
+      if (remoteVersion < DATA_VERSION) {
+        const { data: rows, error: migrateError } = await client
+          .from('academy_state')
+          .update({ payload: remote, updated_at: new Date().toISOString() })
+          .eq('id', 'main')
+          .eq('updated_at', record.updated_at)
+          .select('updated_at');
+        if (!migrateError && rows?.[0]?.updated_at) sharedUpdatedAt = rows[0].updated_at;
+      }
+
+      markCloudWritable(true);
+      setStore((s) => ({ ...s, mode: 'cloud' }));
+
+      if (deepEqual(local, remote)) {
+        rememberCloudBase(remote, sharedUpdatedAt);
+        setData(remote);
+        setSync('All changes saved');
+        return;
+      }
+
+      if (base?.payload) {
+        // We know the version both sides started from: keep both sets of changes.
+        rememberCloudBase(remote, sharedUpdatedAt);
+        const merged = hydrateAndRepairData(mergeAcademyData(base.payload, local, remote));
+        setData(merged);
+        setSync(deepEqual(merged, remote) ? 'All changes saved' : 'Saving…');
+        if (!deepEqual(local, base.payload)) {
+          setToast('This device’s changes were combined with the online academy data.');
+        }
+        return;
+      }
+
+      if (deepEqual(local, hydrateAndRepairData(seed))) {
+        // Fresh device with nothing of its own: just take the shared copy.
+        rememberCloudBase(remote, sharedUpdatedAt);
+        setData(remote);
+        setSync('All changes saved');
+        return;
+      }
+
+      // No common base and real data on both sides: only the admin can say
+      // which copy they meant to keep. Nothing is discarded while waiting,
+      // and no base is stored yet so a reload asks again instead of guessing.
+      markCloudWritable(false);
+      setSyncDecision({ local, remote, remoteUpdatedAt: sharedUpdatedAt });
+      setSync('Waiting for your choice');
+    } catch (err) {
+      markCloudWritable(false);
+      setSync('Could not load');
+      setCloudError(err?.message || 'Connection problem');
+      scheduleCloudRetry();
+    } finally {
+      cloudLoadingRef.current = false;
+      setCloudLoaded(true);
+    }
+  };
+  loadCloudRef.current = loadCloud;
+
+  const resolveSyncDecision = (choice) => {
+    const decision = syncDecision;
+    if (!decision) return;
+    setSyncDecision(null);
+    rememberCloudBase(decision.remote, decision.remoteUpdatedAt);
+    markCloudWritable(true);
+    if (choice === 'device') {
+      // Keep a file of the online copy before this device replaces it online.
+      downloadAcademyBackup(decision.remote, 'online-copy');
+      setSync('Saving…');
+      setToast('Keeping this device’s academy data and sending it online.', { kind: 'info' });
+      void queueCloudSave(dataRef.current);
+    } else {
+      downloadAcademyBackup(dataRef.current, 'device-copy');
+      setData(hydrateAndRepairData(decision.remote));
+      setSync('All changes saved');
+      setToast('Loaded the online academy data. This device’s copy was downloaded as a backup file.', {
+        kind: 'info',
+      });
+    }
+  };
+
 
   // Persist locally on every data update
   useEffect(() => {
@@ -805,75 +1235,10 @@ function App() {
       }
     };
 
-    const loadCloud = async (user) => {
-      if (!user) {
-        setStore((s) => ({ ...s, mode: 'local' }));
-        setSync('Offline mode');
-        setCloudLoaded(true);
-        return;
-      }
-
-      setCloudLoaded(false);
-      const { data: record, error } = await client
-        .from('academy_state')
-        .select('payload')
-        .eq('id', 'main')
-        .maybeSingle();
-
-      const payload = !error ? record?.payload : null;
-      if (payload && (payload.version || 1) >= 3) {
-        const needsMigration = (payload.version || 1) < DATA_VERSION;
-        const hydrated = hydrateAndRepairData(payload);
-        skipNextUploadRef.current = true;
-        if (needsMigration) lastSavedAtRef.current = Date.now();
-        setData(hydrated);
-        localStorage.setItem('syb_academy_v1', JSON.stringify({ data: hydrated, mode: 'cloud' }));
-        if (needsMigration) {
-          const { error: migrateError } = await client
-            .from('academy_state')
-            .upsert({ id: 'main', payload: hydrated, updated_at: new Date().toISOString() });
-          setSync(migrateError ? 'Could not save' : 'All changes saved');
-          setToast(
-            migrateError
-              ? `Loaded academy data, but saving updates failed: ${migrateError.message}`
-              : 'Academy data loaded and updated'
-          );
-        } else {
-          setSync('All changes saved');
-          setToast('Academy data loaded');
-        }
-      } else {
-        let initial = hydrateAndRepairData(seed);
-        try {
-          const saved = JSON.parse(localStorage.getItem('syb_academy_v1'))?.data;
-          if (saved && (saved.version || 1) >= DATA_VERSION) {
-            initial = hydrateAndRepairData(saved);
-          }
-        } catch {
-          // Keep seed
-        }
-        skipNextUploadRef.current = true;
-        setData(initial);
-        const { error: uploadError } = await client
-          .from('academy_state')
-          .upsert({ id: 'main', payload: initial, updated_at: new Date().toISOString() });
-        if (uploadError) {
-          setSync('Could not save');
-          setToast(`Signed in, but could not save data: ${uploadError.message}`);
-        } else {
-          setSync('All changes saved');
-          setToast('Academy data saved online');
-        }
-      }
-      setStore((s) => ({ ...s, mode: 'cloud' }));
-      setCloudLoaded(true);
-    };
-
     client.auth.getSession().then(({ data: sessionData }) => {
       const user = sessionData.session?.user || null;
       setAuthState({ ready: true, user, error: '', member: null });
-      loadCloud(user);
-      loadMemberRole(user);
+      if (user) loadMemberRole(user);
     });
 
     const { data: sub } = client.auth.onAuthStateChange((event, session) => {
@@ -887,7 +1252,6 @@ function App() {
         return;
       }
       setAuthState((s) => ({ ...s, ready: true, user, member: user ? s.member : null }));
-      if (event === 'SIGNED_IN' || !user) loadCloud(user);
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED') loadMemberRole(user);
     });
 
@@ -895,33 +1259,45 @@ function App() {
       sub.subscription.unsubscribe();
       zoomAuthSub.subscription.unsubscribe();
       setZoomAccessTokenProvider(null);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
   }, []);
 
+  // Load the shared copy whenever an account becomes available. Kept separate
+  // from the auth setup so a failed load can retry without recreating the client.
+  useEffect(() => {
+    if (!backend || !authState.ready) return;
+    const user = authState.user;
+    if (!user) {
+      loadedUserIdRef.current = '';
+      markCloudWritable(false);
+      setSyncDecision(null);
+      setStore((s) => ({ ...s, mode: 'local' }));
+      setSync('Offline mode');
+      return;
+    }
+    if (loadedUserIdRef.current === user.id) return;
+    loadedUserIdRef.current = user.id;
+    void loadCloud();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backend, authState.user, authState.ready]);
+
   // Debounced Cloud Save
   useEffect(() => {
-    if (!backend || !authState.user || !cloudLoaded) return undefined;
-    if (skipNextUploadRef.current) {
-      skipNextUploadRef.current = false;
+    if (!backend || !authState.user || !cloudLoaded || !cloudWritable || syncDecision) return undefined;
+    const base = cloudBaseRef.current;
+    if (base && deepEqual(data, base.payload)) {
+      setSync('All changes saved');
       return undefined;
     }
-
     setSync('Saving…');
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(() => {
       lastSavedAtRef.current = Date.now();
-      const { error } = await backend
-        .from('academy_state')
-        .upsert({ id: 'main', payload: data, updated_at: new Date().toISOString() });
-      if (error) {
-        setSync('Could not save');
-        setToast(error.message);
-      } else {
-        setSync('All changes saved');
-      }
+      void queueCloudSave(data);
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [data, backend, authState.user, cloudLoaded]);
+  }, [data, backend, authState.user, cloudLoaded, cloudWritable, syncDecision]);
 
   // Supabase Realtime Multi-User Listener
   useEffect(() => {
@@ -933,12 +1309,17 @@ function App() {
         { event: '*', schema: 'public', table: 'academy_state', filter: 'id=eq.main' },
         (payload) => {
           if (Date.now() - lastSavedAtRef.current < 2000) return;
-          const remote = payload?.new?.payload;
-          if (remote && (remote.version || 1) >= 3) {
-            skipNextUploadRef.current = true;
-            setData(hydrateAndRepairData(remote));
-            setSync('All changes saved');
-          }
+          if (!cloudWritableRef.current) return; // waiting for the admin's choice
+          const remoteRaw = payload?.new?.payload;
+          if (!remoteRaw || (remoteRaw.version || 1) < 3) return;
+          const remote = hydrateAndRepairData(remoteRaw);
+          const updatedAt = payload?.new?.updated_at || cloudBaseRef.current?.updatedAt;
+          const base = cloudBaseRef.current;
+          const local = dataRef.current;
+          const merged = base?.payload ? mergeAcademyData(base.payload, local, remote) : remote;
+          rememberCloudBase(remote, updatedAt);
+          setData(hydrateAndRepairData(merged));
+          setSync('All changes saved');
         }
       )
       .subscribe();
@@ -957,17 +1338,34 @@ function App() {
     }
   }, [aiMode]);
 
-  // Retry failed cloud save automatically when internet reconnects
+  // Retry automatically when the connection comes back, and flush the
+  // pending save when the tab is closed or hidden so quick exits don't lose
+  // the last change from the shared copy.
   useEffect(() => {
-    if (!backend || !authState.user || !cloudLoaded) return undefined;
     const onOnline = () => {
-      if (sync === 'Could not save') {
-        saveDataToCloudNow(dataRef.current);
-      }
+      retryCountRef.current = 0;
+      if (!cloudWritableRef.current && authUserRef.current) void loadCloudRef.current?.();
+      else if (sync === 'Could not save') void queueCloudSave(dataRef.current);
+    };
+    const flush = () => {
+      if (!cloudWritableRef.current || !authUserRef.current || !backendRef.current) return;
+      const base = cloudBaseRef.current;
+      if (base && deepEqual(dataRef.current, base.payload)) return;
+      lastSavedAtRef.current = Date.now();
+      void queueCloudSave(dataRef.current);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
     };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [backend, authState.user, cloudLoaded, sync]);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [sync]);
 
   // Toast auto-dismiss is handled inside <Toast/> (per-toast timers).
 
@@ -1969,23 +2367,14 @@ function App() {
   }
 
   async function saveDataToCloudNow(latestData) {
-    if (!backend || !authState.user || !cloudLoaded) return { ok: true, localOnly: true };
-    try {
-      lastSavedAtRef.current = Date.now();
-      setSync('Saving…');
-      const { error } = await backend
-        .from('academy_state')
-        .upsert({ id: 'main', payload: latestData, updated_at: new Date().toISOString() });
-      if (error) {
-        setSync('Could not save');
-        return { ok: false, error: error.message || 'Cloud sync failed' };
-      }
-      setSync('All changes saved');
-      return { ok: true };
-    } catch (err) {
-      setSync('Could not save');
-      return { ok: false, error: err?.message || 'Network error while saving' };
+    if (!backend || !authState.user) return { ok: true, localOnly: true };
+    if (!cloudWritableRef.current) {
+      return { ok: false, error: 'Not connected to the shared database yet.' };
     }
+    lastSavedAtRef.current = Date.now();
+    const result = await queueCloudSave(latestData ?? dataRef.current);
+    if (!result?.ok) return { ok: false, error: result?.error || 'Cloud sync failed' };
+    return { ok: true };
   }
 
   function commitGoalData(nextData) {
@@ -4171,6 +4560,21 @@ function App() {
           )}
 
           <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
+          <SyncStatusBanner
+            backendAvailable={Boolean(backend)}
+            authReady={authState.ready}
+            signedIn={Boolean(authState.user)}
+            sync={sync}
+            cloudError={cloudError}
+            decision={syncDecision}
+            onRetry={() => {
+              retryCountRef.current = 0;
+              if (!cloudWritableRef.current) void loadCloud();
+              else void queueCloudSave(dataRef.current);
+            }}
+            onResolve={resolveSyncDecision}
+            onDownloadLocal={() => downloadAcademyBackup(data, 'device-copy')}
+          />
           <PageIssueBanner
             page={page}
             issues={pageIssues}

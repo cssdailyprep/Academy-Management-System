@@ -13,6 +13,22 @@ create policy "Academy team can read shared state" on public.academy_state
 create policy "Academy team can write shared state" on public.academy_state
   for all to authenticated using (true) with check (true);
 
+-- Live updates for every open device. Without this the app only sees other
+-- devices' changes after a reload, and a stale tab can overwrite newer work.
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (
+       select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime'
+         and schemaname = 'public'
+         and tablename = 'academy_state'
+     ) then
+    alter publication supabase_realtime add table public.academy_state;
+  end if;
+end $$;
+
+
 
 -- Team directory used to authorize invitations from the Cloudflare Pages Function.
 create table if not exists public.academy_members (
