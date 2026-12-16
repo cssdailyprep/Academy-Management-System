@@ -153,18 +153,29 @@ function reloadForFreshAssets(reason) {
 }
 
 function isChunkLoadError(error) {
-  return /dynamically imported module|Importing a module script failed/i.test(
+  return /failed to fetch dynamically imported module|dynamically imported module|importing a module script failed|chunkloaderror|loading chunk [\d]+ failed|failed to load module script/i.test(
     String(error?.message || error || '')
   );
 }
 
 function lazyPage(loader) {
-  return lazy(() =>
-    loader().catch((error) => {
-      if (isChunkLoadError(error)) reloadForFreshAssets(String(error.message || 'chunk'));
-      throw error;
-    })
-  );
+  return lazy(async () => {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await loader();
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+        }
+      }
+    }
+    if (isChunkLoadError(lastError)) {
+      reloadForFreshAssets(String(lastError?.message || 'chunk'));
+    }
+    throw lastError;
+  });
 }
 
 if (typeof window !== 'undefined') {
