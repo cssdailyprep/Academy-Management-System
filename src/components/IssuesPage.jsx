@@ -9,6 +9,7 @@ import {
   Sparkles,
   UserCheck,
   Video,
+  X,
 } from 'lucide-react';
 import { prettyDate } from '../lib/constants.js';
 import { Badge, Button, Card, EmptyState, PageHeader, StatCard, TimeTag } from './ui.jsx';
@@ -86,6 +87,14 @@ export function IssuesPage({
     });
   }, [conflicts, typeFilter, teacherFilter, timeFilter, query]);
 
+  const hasFilters = typeFilter !== 'all' || teacherFilter !== 'All' || timeFilter !== 'all' || query.trim();
+  const clearFilters = () => {
+    setTypeFilter('all');
+    setTeacherFilter('All');
+    setTimeFilter('all');
+    setQuery('');
+  };
+
   const renderBookingSide = (item, sideLabel) => (
     <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-line bg-pale/60 p-3">
       <div className="min-w-0">
@@ -139,7 +148,7 @@ export function IssuesPage({
         eyebrow="SCHEDULE CONFLICTS"
         title="Issues"
         sub="Existing teacher timing overlaps across regular classes and demos. New conflicting bookings are blocked automatically."
-        action={
+        primaryAction={
           <Button
             variant="soft"
             onClick={() =>
@@ -263,7 +272,7 @@ export function IssuesPage({
               ))}
             </select>
 
-            <div className="flex h-8 items-center gap-2 rounded-lg border border-line bg-pale px-2.5">
+            <div className="order-last ml-auto flex h-8 items-center gap-2 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
               <Search size={13} className="text-muted" />
               <input
                 value={query}
@@ -272,6 +281,11 @@ export function IssuesPage({
                 className="w-36 border-0 bg-transparent text-xs text-ink outline-0 placeholder:text-muted sm:w-44"
               />
             </div>
+            {hasFilters && (
+              <Button size="sm" variant="secondary" onClick={clearFilters}>
+                <X size={13} /> Clear filters
+              </Button>
+            )}
           </div>
         </div>
 

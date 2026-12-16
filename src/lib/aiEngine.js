@@ -32,6 +32,10 @@ import {
   getEffectiveStudentLinks,
   upsertStudentLink,
 } from './studentLinks.js';
+import { buildTeacherInfoText } from './teacherMessages.js';
+import { buildAttendanceDetailsMessage } from './shareMessages.js';
+import { buildEventMessage, buildScheduleListMessage } from './shareMessages.js';
+import { buildQuickCopyText, buildStudentInfoMessage, buildDemoInfoMessage, buildDemosListMessage, buildTeacherAttendanceSheetMessage, buildTeacherTodayMessage, buildTeacherStudentsMessage } from './quickCopyHub.js';
 import {
   ROLE_HELP,
   aiActionPermissionKey,
@@ -207,6 +211,74 @@ export function normalizeUpdatePatch(table, patch = {}, existing = null) {
   return next;
 }
 
+const AI_SPREADSHEET_TABLES = ['students', 'teachers', 'demos', 'leads', 'intake', 'sessions', 'slots', 'tasks', 'events', 'zoom'];
+
+const spreadsheetColumnLabel = (key) => String(key || '')
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  .replace(/[_-]+/g, ' ')
+  .replace(/^./, (letter) => letter.toUpperCase());
+
+function spreadsheetValue(value) {
+  if (value == null) return '';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value)) return value.map(spreadsheetValue).filter(Boolean).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value);
+  return value;
+}
+
+export function buildAiSpreadsheetRows(data = {}, action = {}) {
+  const table = String(action.table || '').trim();
+  if (!AI_SPREADSHEET_TABLES.includes(table)) return { ok: false, error: 'Choose one supported academy list to export.' };
+  const filters = action.filters && typeof action.filters === 'object' ? action.filters : {};
+  const dateFrom = String(action.dateFrom || filters.dateFrom || filters.startDate || '').trim();
+  const dateTo = String(action.dateTo || filters.dateTo || filters.endDate || '').trim();
+  const search = String(action.search || filters.search || '').trim().toLowerCase();
+  const studentFilter = String(action.student || action.studentName || filters.student || filters.studentName || '').trim().toLowerCase();
+  const teacherFilter = String(action.teacher || filters.teacher || '').trim().toLowerCase();
+  const courseFilter = String(action.course || filters.course || '').trim().toLowerCase();
+  const statusFilter = String(action.status || filters.status || '').trim().toLowerCase();
+  const studentNames = new Map((data.students || []).map((student) => [student.id, student.name]));
+  const source = Array.isArray(data[table]) ? data[table] : [];
+  const matched = source.filter((row) => {
+    const studentName = row.studentName || row.name || studentNames.get(row.student) || row.student || '';
+    const dateValue = row.date || row.joined || row.dueDate || '';
+    if (dateFrom && (!dateValue || String(dateValue) < dateFrom)) return false;
+    if (dateTo && (!dateValue || String(dateValue) > dateTo)) return false;
+    if (studentFilter && !normalize(studentName).includes(normalize(studentFilter))) return false;
+    if (teacherFilter && !normalize(row.teacher || '').includes(normalize(teacherFilter))) return false;
+    if (courseFilter && !normalize(row.course || '').includes(normalize(courseFilter))) return false;
+    if (statusFilter) {
+      const values = [row.status, row.studentMark, row.teacherMark, row.payment, row.outcome].map((value) => normalize(value));
+      if (!values.some((value) => value === normalize(statusFilter) || value.includes(normalize(statusFilter)))) return false;
+    }
+    if (search && !normalize(JSON.stringify({ ...row, studentName })).includes(normalize(search))) return false;
+    return true;
+  });
+  if (!matched.length) return { ok: false, error: `No ${table} records matched those filters.` };
+
+  const isSensitiveColumn = (key) => key.startsWith('_') || /password|token|secret|service.?role|api.?key/i.test(key);
+  const available = new Set(matched.flatMap((row) => Object.keys(row).filter((key) => !isSensitiveColumn(key))));
+  if (table === 'sessions') available.add('studentName');
+  const requestedColumns = Array.isArray(action.columns) ? action.columns.map((column) => String(column).trim()).filter(Boolean) : [];
+  const columns = requestedColumns.length
+    ? requestedColumns.filter((column) => available.has(column) && !isSensitiveColumn(column))
+    : [...available].sort((a, b) => a === 'id' ? -1 : b === 'id' ? 1 : a.localeCompare(b));
+  if (!columns.length) return { ok: false, error: `None of the requested columns exist in ${table}.` };
+  const rows = matched.map((row) => Object.fromEntries(columns.map((key) => {
+    const value = key === 'studentName' ? (row.studentName || row.name || studentNames.get(row.student) || row.student || '') : row[key];
+    return [spreadsheetColumnLabel(key), spreadsheetValue(value)];
+  })));
+  const filterDescription = [
+    dateFrom || dateTo ? `${dateFrom || 'start'} to ${dateTo || 'present'}` : '',
+    studentFilter ? `student: ${studentFilter}` : '',
+    teacherFilter ? `teacher: ${teacherFilter}` : '',
+    courseFilter ? `course: ${courseFilter}` : '',
+    statusFilter ? `status: ${statusFilter}` : '',
+    search ? `search: ${search}` : '',
+  ].filter(Boolean).join(' · ');
+  return { ok: true, table, rows, columns: columns.map(spreadsheetColumnLabel), filterDescription, count: rows.length };
+}
+
 function compactSnapshotValue(value) {
   if (Array.isArray(value)) {
     return value.map(compactSnapshotValue);
@@ -306,6 +378,14 @@ export function aiDataSnapshot(data, context = {}) {
       rls: 'SELECT Active members only; WRITE active non-Viewer only; no anon access',
       roleChanges: 'Admin can change any staff role/permissions anytime in Staff Access',
     },
+    spreadsheetExportSources: AI_SPREADSHEET_TABLES.map((table) => {
+      const columns = [...new Set((data?.[table] || []).flatMap((row) => row && typeof row === 'object' ? Object.keys(row) : []))].filter((key) =>
+        !key.startsWith('_') &&
+        !(hideCoursesInSnapshot && ['course', 'courseId', 'courseName'].includes(key)) &&
+        !(hidePaymentInSnapshot && ['plan', 'days', 'payment', 'paymentAmount', 'paymentDate', 'fee'].includes(key))
+      );
+      return { table, count: (data?.[table] || []).length, columns };
+    }),
     currentPageIssues: currentPageIssues.map(({ badge, title, detail, fixLabel }) => ({
       badge,
       title,
@@ -391,7 +471,7 @@ export function aiDataSnapshot(data, context = {}) {
       contact,
       whatsapp,
     })),
-    slots: cap(data.slots, 100).map(({ id, studentId, studentName, teacher, weekday, time, duration, status }) => ({
+    slots: cap(data.slots, 160).map(({ id, studentId, studentName, teacher, weekday, time, duration, status }) => ({
       id,
       studentId,
       studentName,
@@ -415,7 +495,7 @@ export function aiDataSnapshot(data, context = {}) {
     })),
     sessions: cap(
       [...overdue, ...(data.sessions || []).filter((s) => !overdue.some((o) => o.id === s.id))],
-      90
+      160
     ).map(({ id, student, name, type, date, makeupForDate, time, teacher, status, studentMark, teacherMark, conducted, reviewed, bookingCheck, notes }) => ({
       id,
       student,
@@ -433,7 +513,7 @@ export function aiDataSnapshot(data, context = {}) {
       bookingCheck,
       notes,
     })),
-    demos: cap(data.demos, 70).map(({ id, name, age, date, time, course, teacher, backup1, backup2, backup3, teacherPreference, status, enrollment, payment, paymentAmount, fee, plan, days, contact, whatsapp, followup, relatedTo, relationType, studyTogether, notes }) => ({
+    demos: cap(data.demos, 120).map(({ id, name, age, date, time, course, teacher, backup1, backup2, backup3, teacherPreference, status, enrollment, payment, paymentAmount, fee, plan, days, contact, whatsapp, followup, relatedTo, relationType, studyTogether, notes }) => ({
       id,
       name,
       age,
@@ -563,7 +643,7 @@ export function aiDataSnapshot(data, context = {}) {
         done: Boolean(done),
       })),
     })),
-    events: cap(data.events, 60).map(({ id, title, category, date, time, end, allDay, status, teacher, student, location }) => ({
+    events: cap(data.events, 120).map(({ id, title, category, date, time, end, allDay, status, teacher, student, attendees, location, link, notes }) => ({
       id,
       title,
       category,
@@ -574,7 +654,10 @@ export function aiDataSnapshot(data, context = {}) {
       status,
       teacher,
       student,
+      attendees,
       location,
+      link,
+      notes,
     })),
     autoOperationalAlerts: cap(autoAlerts, 30),
     followUps: cap(followUpPipeline.items, 40).map((f) => ({
@@ -750,7 +833,11 @@ RESPONSE STYLE (CRITICAL):
 - ${hidePayment ? 'PAYMENT DETAILS HIDDEN: This signed-in role does not have Fees & Teacher Payouts access, so fee plans and bank/payment details are hidden from you. NEVER mention, quote or copy fee amounts, fee plans or bank details. If asked for payment details, politely say their role does not include Payment Details and an Admin can help. (The sync rule below still applies.)' : `PAYMENT PLANS, BANK DETAILS & SYNC RULE: Standard monthly fee tiers are ${ACADEMY_FEE_PLANS.map((p) => `${p.label} = ${p.formatted}`).join(', ')}. HBL Bank details (no links): Bank ${ACADEMY_PAYMENT_DETAILS.bankName}, Title ${ACADEMY_PAYMENT_DETAILS.accountTitle}, Account ${ACADEMY_PAYMENT_DETAILS.accountNumber}, IBAN ${ACADEMY_PAYMENT_DETAILS.iban}, Branch ${ACADEMY_PAYMENT_DETAILS.branch}.`} Every update or deletion synchronously updates all linked tables and tasks. SINGLE SOURCE OF TRUTH: the shared database is the one master copy for the whole academy — every device works on it, and this browser's saved copy is only a short-term working view. If the admin mentions different data on another device/login, records disagreeing between devices, or asks which copy is right: the shared database always wins; tell them to sign in / refresh so this device loads the shared copy, and never tell them to keep or send a device-only copy online, and never ask them to choose between copies.
 - ${hideCourses ? 'COURSE DETAILS HIDDEN: This signed-in role does not have Students & Courses access, so the course catalog and course details are hidden from you. NEVER list, describe or copy course names/details/highlights, and never prepare course messages. If asked about courses, politely say their role does not include course details and an Admin can help. You may still mention a record\'s own course label when summarizing that record.' : `COURSE CATALOG, MANAGEMENT & WHATSAPP SHARING: The academy's current programs and courses are in snapshot courseCatalog (also shown on the Courses page): ${catalog.categories.map((c) => `${c.name} (${c.courses.map((x) => x.title).join(', ')})`).join('; ')}. Use these exact course names when a student asks about courses or when filling a course field; never invent a course when recommending existing offerings. Admins can also add, edit, or remove courses using add_course, update_course, and delete_course. When the admin asks to send course details (for example on WhatsApp), write a short, warm, ready-to-paste plain-text message (no links) using the course title, tagline, highlights, and details from courseCatalog - never invent fees, teachers, timings, or promises. If a recipient is named, send it with the send_whatsapp_message action; otherwise reply with the copyable plain text (no links).`}
 - FREE TEACHER RECOMMENDATIONS: When asked which teachers are available at a given day/time or for a course, cross-check snapshot teacherWorkloads (including each teacher's weeklyHours/weeklyHoursLabel — only suggest teachers whose saved hours for that weekday cover the full 1-hour window, and never on their day off), slots, sessions, and demos while respecting the 1-hour teacher buffer window, and prioritize subject-matched active teachers with lighter weekly workloads.
-- TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked which students a teacher is teaching (in English, Urdu or Roman Urdu) or about a teacher's students / classes, answer from that synced list and always name students properly. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
+- CALENDAR & CLASS SCHEDULE DATE RANGE: Events supports a selected day and navigable Month, Week, and Agenda views across past and future dates. Do not limit answers to today. Use copy_schedule_info to copy all classes and demos for the exact requested date (or today only when requested); optional teacher and kind filters are supported. Use copy_event_info to copy one event's full saved details, including date, time, host, attendees, place, meeting link, status, and notes. These actions copy to the clipboard and do not send anything; only report success when the action confirms it.
+- ATTENDANCE QUICK COPY: When asked to copy or share a specific class's attendance, use copy_attendance_info with the exact session ID, or an exact student name plus date (teacher is optional). It copies the saved class date/time, student, teacher, student and teacher marks, conducted/confirmed state, coverup link and notes. It never changes or sends anything.
+- SPREADSHEET EXPORT: When the admin asks for an Excel, XLSX, spreadsheet, or export of specific academy information, use export_spreadsheet. Choose the closest exact source table (attendance means sessions), apply requested date/student/teacher/course/status/search filters, and choose only requested columns when the user names them. If no columns are named, include all saved columns visible to the current role. The action checks the full live in-memory list, even when the prompt snapshot is capped, then downloads a real .xlsx file. Never say it exported until the download action confirms; exports do not change academy records.
+- QUICK COPY HUB: The sidebar Quick Copy page (Daily Work) is the central copy-paste hub: Teachers tab shows every active teacher with 1-click Copy (preset: profile/hours, weekly classes, today's classes, assigned students, attendance request, or full combo), preview, and date picker; Students tab shows enrolled students with Copy; Demos tab shows demos with Copy list, Today, Tomorrow. When the admin says "copy teacher info" or asks in Roman Urdu "teacher ki info copy karo" or "attendance sheet bhejo", use prepare_teacher_info with full preset — it now supports includeProfile/includeClasses plus preset: 'full'|'today'|'students'|'attendance'|'profile'|'classes' and optional date. You can also use copy_student_info, copy_demo_info, copy_demos_list. Everything copied is ready to paste on WhatsApp.
+- TEACHER ASSIGNED STUDENTS & CLASSES: Snapshot teacherWorkloads lists each teacher's synced assigned students (studentNames) and weekly classes (weeklyClasses with student, weekday, time, status). When asked which students a teacher is teaching (in English, Urdu or Roman Urdu) or about a teacher's students / classes, answer from that synced list and always name students properly. If the admin asks for copyable teacher information or a message for a teacher, use prepare_teacher_info for that exact teacher; include the profile, weekly classes, or both as requested. The copied message contains only the teacher's name, subjects, languages, saved working hours, and their assigned student names and times. Include student course names only when the signed-in role has Students & Courses permission. Never include staff IDs, payout details, contact numbers, or Zoom credentials. The Teachers page hides staff IDs — never mention a teacher's staff ID in replies.
 - HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
@@ -826,8 +913,24 @@ Supported action schemas:
   {"action":"send_zoom_links","meetingId":"ZM-...","recipients":["student","teacher"]}
 - Copy a view-only demo link for the current filters, or for Today / Tomorrow / Upcoming demos (optionally narrowed by status, teacher, course, or search text). The link opens signed-out viewers straight into Demos with the same filters, view-only:
   {"action":"share_demo_view","when":"today|tomorrow|upcoming|","status":"Pending|Past|Enrolled|Cancelled|All","teacher":"Exact teacher name","course":"Exact course name","query":"search text"}
+- Copy the classes and demos scheduled on a chosen date, optionally limited to an exact teacher and Class or Demo:
+  {"action":"copy_schedule_info","date":"YYYY-MM-DD","teacher":"Exact teacher name","kind":"All|Class|Demo"}
+- Copy all saved details for an academy event by its exact ID, or exact title and date:
+  {"action":"copy_event_info","eventId":"E-...","title":"Exact event title","date":"YYYY-MM-DD"}
+- Copy full attendance for a specific session or student on a date:
+  {"action":"copy_attendance_info","sessionId":"S-...","studentName":"Exact student name","date":"YYYY-MM-DD","teacher":"Exact teacher name"}
+- Export filtered academy information to a real Excel spreadsheet:
+  {"action":"export_spreadsheet","table":"students|teachers|demos|leads|intake|sessions|slots|tasks|events|zoom","dateFrom":"YYYY-MM-DD","dateTo":"YYYY-MM-DD","student":"Exact or partial student name","teacher":"Exact or partial teacher name","course":"Exact or partial course","status":"Present|Absent|Pending|Paid|...","search":"optional text","columns":["date","studentName","teacher","studentMark"]}
 - Prepare and copy the ready WhatsApp intro message for a new lead with the chosen parts (greeting / courses / demo booking details / payment fee info — omitted parts default to included, set false to leave one out; the message is copied ready to paste, nothing is sent or saved):
   {"action":"prepare_lead_message","leadId":"L-...","name":"Exact lead name","includeGreeting":true,"includeCourses":true,"includeDemoDetails":true,"includePayment":true}
+- Prepare and copy teacher details for a message (Quick Copy Hub — the exact teacher must exist; nothing is sent). Presets: 'full' (profile+hours+weekly+today+students+attendance request), 'today' (today's classes), 'students' (assigned students), 'attendance' (attendance sheet to send), 'profile' (profile+hours), 'classes' (weekly timetable):
+  {"action":"prepare_teacher_info","teacherName":"Exact teacher name","preset":"full|today|students|attendance|profile|classes","date":"YYYY-MM-DD","includeProfile":true,"includeClasses":true}
+- Copy a student info block ready to paste:
+  {"action":"copy_student_info","studentName":"Exact student name","studentId":"P-..."}
+- Copy a demo info block ready to paste:
+  {"action":"copy_demo_info","demoId":"D-...","studentName":"Exact demo name"}
+- Copy a filtered demos list (today/tomorrow/upcoming/all, optional teacher):
+  {"action":"copy_demos_list","when":"today|tomorrow|upcoming|all","teacher":"Exact teacher name","title":"Custom title"}
 - Add, share (copy), or remove a student game/practice link. Use only exact titles/URLs from the admin's message or snapshot studentLinks — never invent a link:
   {"action":"add_student_link","title":"Practice Game 4","url":"https://wordwall.net/resource/...","category":"Games","notes":""}
   {"action":"share_student_link","linkId":"...","title":"Exact saved title","studentName":"Exact student name"}
@@ -1761,6 +1864,35 @@ export function describeAiAction(action, data) {
     const label = when ? `${when} demos` : 'current demo filters';
     return [`Copy the view-only demo link for ${label}${status !== 'All' ? ` (${status})` : ''}${action.teacher ? ` with teacher ${action.teacher}` : ''}${action.course ? ` in ${action.course}` : ''} — signed-out viewers can open it without signing in`];
   }
+  if (action.action === 'copy_schedule_info') {
+    const date = action.date || todayISO();
+    return [`Copy the class and demo schedule for ${date}${action.teacher ? ` for ${action.teacher}` : ''}${action.kind && action.kind !== 'All' ? ` (${action.kind})` : ''} as a ready-to-send message`];
+  }
+  if (action.action === 'copy_event_info') {
+    const event = (data?.events || []).find((item) =>
+      (action.eventId && item.id === action.eventId) ||
+      (!action.eventId && normalize(item.title) === normalize(action.title) && (!action.date || item.date === action.date))
+    );
+    return [`Copy the full details for ${event?.title || String(action.title || 'the selected event').trim()}`];
+  }
+  if (action.action === 'copy_attendance_info') {
+    const session = (data?.sessions || []).find((item) => item.id === (action.sessionId || action.id));
+    const student = String(action.studentName || action.name || '').trim();
+    return [`Copy saved attendance for ${session?.name || session?.student || student || 'the selected class'}${session?.date || action.date ? ` on ${session?.date || action.date}` : ''}`];
+  }
+  if (action.action === 'export_spreadsheet') {
+    const table = String(action.table || '').trim();
+    const filters = action.filters && typeof action.filters === 'object' ? action.filters : {};
+    const parts = [
+      action.dateFrom || filters.dateFrom || filters.startDate ? `${action.dateFrom || filters.dateFrom || filters.startDate} onward` : '',
+      action.dateTo || filters.dateTo || filters.endDate ? `through ${action.dateTo || filters.dateTo || filters.endDate}` : '',
+      action.student || action.studentName || filters.student || filters.studentName ? `student ${action.student || action.studentName || filters.student || filters.studentName}` : '',
+      action.teacher || filters.teacher ? `teacher ${action.teacher || filters.teacher}` : '',
+      action.course || filters.course ? `course ${action.course || filters.course}` : '',
+      action.status || filters.status ? `status ${action.status || filters.status}` : '',
+    ].filter(Boolean);
+    return [`Export ${table || 'academy'} information to an Excel spreadsheet${parts.length ? ` (${parts.join(', ')})` : ''}`];
+  }
   if (action.action === 'prepare_lead_message') {
     const { name } = resolveLeadTarget(data, action);
     const parts = LEAD_MESSAGE_SECTIONS.filter((s) => resolveLeadMessageIncludes(action)[s.key]).map(
@@ -1771,6 +1903,26 @@ export function describeAiAction(action, data) {
         parts.length ? ` (${parts.join(' + ')})` : ' (no parts selected)'
       } — ready to paste, nothing is sent`,
     ];
+  }
+  if (action.action === 'prepare_teacher_info') {
+    const teacher = (data?.teachers || []).find((item) => normalize(item.name) === normalize(action.teacherName || action.name));
+    const teacherName = teacher?.name || String(action.teacherName || action.name || '').trim();
+    const preset = String(action.preset || '').trim().toLowerCase();
+    const presetLabel = preset ? ` — ${preset}` : '';
+    const includeProfile = action.includeProfile !== false;
+    const includeClasses = action.includeClasses !== false;
+    const sections = preset ? [preset] : [includeProfile ? 'profile and working hours' : '', includeClasses ? 'weekly classes' : ''].filter(Boolean);
+    return [`Copy ${teacherName || 'the teacher'}'s ${sections.join(' + ') || 'teaching information'}${presetLabel} as a ready-to-send message (Quick Copy Hub)`];
+  }
+  if (action.action === 'copy_student_info') {
+    return [`Copy student info for ${String(action.studentName || action.name || '').trim() || 'selected student'} — ready to paste`];
+  }
+  if (action.action === 'copy_demo_info') {
+    return [`Copy demo info for ${String(action.studentName || action.name || '').trim() || 'selected demo'} — ready to paste`];
+  }
+  if (action.action === 'copy_demos_list') {
+    const when = String(action.when || 'all').trim() || 'all';
+    return [`Copy filtered demos list (${when}${action.teacher ? `, teacher ${action.teacher}` : ''}) — ready to paste`];
   }
   if (action.action === 'add_student_link') {
     return [
@@ -2125,6 +2277,90 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
     };
   }
 
+  if (action.action === 'copy_schedule_info') {
+    const date = String(action.date || todayISO()).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return { ok: false, data, summary: 'Choose a valid calendar date before copying the schedule.' };
+    }
+    const kind = ['Class', 'Demo'].includes(action.kind) ? action.kind : 'All';
+    const teacher = String(action.teacher || '').trim();
+    let rows = [
+      ...(kind === 'Demo' ? [] : getDaySessions(date, data).map((item) => ({ ...item, kind: item.type || 'Class' }))),
+      ...(kind === 'Class' ? [] : (data.demos || []).filter((item) => item.date === date && item.status !== 'Cancelled').map((item) => ({ ...item, kind: 'Demo' }))),
+    ];
+    if (teacher) rows = rows.filter((item) => normalize(item.teacher) === normalize(teacher));
+    const text = buildScheduleListMessage(rows, { date, title: `Class & Demo Schedule — ${date}` });
+    if (!text) {
+      return { ok: false, data, summary: `No classes or demos were found on ${date}${teacher ? ` for ${teacher}` : ''}${kind !== 'All' ? ` (${kind.toLowerCase()}s only)` : ''}, so nothing was copied.` };
+    }
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy the schedule for ${date}. Nothing is sent.`,
+      sideEffect: { type: 'copy_schedule_info', payload: { date, text } },
+    };
+  }
+  if (action.action === 'copy_event_info') {
+    const eventId = String(action.eventId || action.id || '').trim();
+    const title = String(action.title || action.eventTitle || '').trim();
+    const date = String(action.date || '').trim();
+    const event = (data?.events || []).find((item) =>
+      (eventId && item.id === eventId) || (!eventId && title && normalize(item.title) === normalize(title) && (!date || item.date === date))
+    );
+    if (!event) {
+      return { ok: false, data, summary: `Could not find an event named ${title || 'with those details'}, so nothing was copied.` };
+    }
+    const text = buildEventMessage(event);
+    if (!text) return { ok: false, data, summary: `No shareable details were saved for ${event.title}, so nothing was copied.` };
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy the full details for ${event.title}. Nothing is sent.`,
+      sideEffect: { type: 'copy_event_info', payload: { eventId: event.id, title: event.title, text } },
+    };
+  }
+  if (action.action === 'copy_attendance_info') {
+    const sessionId = String(action.sessionId || action.id || '').trim();
+    const studentName = String(action.studentName || action.name || '').trim();
+    const date = String(action.date || '').trim();
+    const teacher = String(action.teacher || '').trim();
+    const student = (data?.students || []).find((row) => normalize(row.name) === normalize(studentName) || row.id === studentName);
+    const sessions = (data?.sessions || []).filter((row) => {
+      if (sessionId) return row.id === sessionId;
+      const rowName = row.name || (data?.students || []).find((item) => item.id === row.student)?.name || row.student;
+      return Boolean(studentName && date && normalize(rowName) === normalize(student?.name || studentName) && row.date === date && (!teacher || normalize(row.teacher) === normalize(teacher)));
+    });
+    if (!sessions.length) return { ok: false, data, summary: `Could not find a saved attendance record for ${studentName || 'that class'}${date ? ` on ${date}` : ''}. Provide the exact student name and class date, or a session ID.` };
+    const text = sessions.map((session) => {
+      const linkedName = session.name || (data?.students || []).find((item) => item.id === session.student)?.name || session.student;
+      return buildAttendanceDetailsMessage(session, linkedName);
+    }).join('\n\n');
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy attendance details for ${sessions.map((session) => session.name || studentName || 'the class').join(', ')}. Nothing is sent.`,
+      sideEffect: { type: 'copy_attendance_info', payload: { studentName: sessions[0].name || studentName, count: sessions.length, text } },
+    };
+  }
+  if (action.action === 'export_spreadsheet') {
+    const result = buildAiSpreadsheetRows(data, action);
+    if (!result.ok) return { ok: false, data, summary: result.error };
+    const base = String(action.filename || `SYB-${result.table}-${todayISO()}`)
+      .replace(/\.xlsx$/i, '')
+      .replace(/[^a-z0-9 _-]/gi, '')
+      .trim()
+      .slice(0, 90) || `SYB-${result.table}-${todayISO()}`;
+    return {
+      ok: true,
+      data,
+      summary: `Preparing an Excel file with ${result.count} ${result.table} row${result.count === 1 ? '' : 's'}${result.filterDescription ? ` (${result.filterDescription})` : ''}.`,
+      sideEffect: {
+        type: 'export_spreadsheet',
+        payload: { table: result.table, rows: result.rows, columns: result.columns, count: result.count, filterDescription: result.filterDescription, filename: base },
+      },
+    };
+  }
+
   if (action.action === 'prepare_lead_message') {
     const { lead, name } = resolveLeadTarget(data, action);
     const askedForLead = Boolean(String(action.leadId || action.id || action.name || action.leadName || '').trim());
@@ -2155,6 +2391,67 @@ export function executeAiAction(action, data, member = null, hasCloudAuth = fals
         payload: { leadId: lead?.id || '', name: recipientName || lead?.name || '', text },
       },
     };
+  }
+
+  if (action.action === 'prepare_teacher_info') {
+    const teacherName = String(action.teacherName || action.name || '').trim();
+    const teacher = (data?.teachers || []).find((item) => normalize(item.name) === normalize(teacherName));
+    if (!teacher) {
+      return { ok: false, data, summary: `Could not find a teacher named ${teacherName || 'with that name'}, so no message was prepared.` };
+    }
+    const maySeeCourses = !member || !member.permissions || Boolean(member.permissions.students);
+    const preset = String(action.preset || '').trim().toLowerCase();
+    const date = String(action.date || todayISO()).trim() || todayISO();
+    const canUsePreset = !!preset && ['full','today','students','attendance','profile','classes'].includes(preset);
+    let text = '';
+    if (canUsePreset) {
+      text = buildQuickCopyText(data, teacher.name, preset, date, maySeeCourses);
+    } else {
+      const includeProfile = action.includeProfile !== false;
+      const includeClasses = action.includeClasses !== false;
+      if (action.preset === 'today') text = buildTeacherTodayMessage(data, teacher.name, date);
+      else if (action.preset === 'students') text = buildTeacherStudentsMessage(data, teacher.name);
+      else if (action.preset === 'attendance') text = buildTeacherAttendanceSheetMessage(data, teacher.name, date);
+      else text = buildTeacherInfoText(data, teacher.name, { profile: includeProfile, classes: includeClasses, includeCourses: maySeeCourses });
+    }
+    if (!text) {
+      return { ok: false, data, summary: `No teacher information was selected for ${teacher.name}, so nothing was copied.` };
+    }
+    const label = canUsePreset ? preset : (action.includeProfile===false || action.includeClasses===false ? 'partial' : 'full');
+    return {
+      ok: true,
+      data,
+      summary: `Ready to copy ${teacher.name}'s ${label} info${date && preset ? ` for ${date}` : ''}. Nothing is sent; paste it into your message — or open Quick Copy page for all teachers.`,
+      sideEffect: { type: 'copy_teacher_info', payload: { teacherName: teacher.name, text, preset: preset || 'full' } },
+    };
+  }
+  if (action.action === 'copy_student_info') {
+    const q = String(action.studentName || action.name || action.studentId || action.id || '').trim();
+    const st = (data?.students || []).find((s) => normalize(s.name)===normalize(q) || s.id===q);
+    if (!st) return { ok: false, data, summary: `Could not find student ${q || '(no name given)'}.` };
+    const text = buildStudentInfoMessage(st);
+    return { ok: true, data, summary: `Ready to copy ${st.name}'s details.`, sideEffect: { type: 'copy_student_info', payload: { studentName: st.name, text } } };
+  }
+  if (action.action === 'copy_demo_info') {
+    const q = String(action.studentName || action.name || action.demoId || action.id || '').trim();
+    const dm = (data?.demos || []).find((d) => normalize(d.name || '')===normalize(q) || d.id===q);
+    if (!dm) return { ok: false, data, summary: `Could not find demo ${q || '(no name given)'}.` };
+    const text = buildDemoInfoMessage(dm);
+    return { ok: true, data, summary: `Ready to copy demo info for ${dm.name}.`, sideEffect: { type: 'copy_demo_info', payload: { studentName: dm.name, text } } };
+  }
+  if (action.action === 'copy_demos_list') {
+    const when = String(action.when || 'all').toLowerCase();
+    const teacher = String(action.teacher || '').trim();
+    const today = todayISO();
+    let list = (data?.demos || []).filter((d) => d.status !== 'Cancelled');
+    if (when === 'today') list = list.filter((d)=>d.date===today);
+    else if (when === 'tomorrow') list = list.filter((d)=>d.date===shiftDate(today,1));
+    else if (when === 'upcoming') list = list.filter((d)=>(d.date||'')>today);
+    if (teacher) list = list.filter((d)=>normalize(d.teacher||'')===normalize(teacher));
+    const title = String(action.title || '').trim() || (when==='today' ? `Demos — Today ${today}` : when==='tomorrow' ? `Demos — Tomorrow ${shiftDate(today,1)}` : when==='upcoming' ? 'Upcoming Demos' : 'Demo classes');
+    const text = buildDemosListMessage(list, title);
+    if (!text) return { ok: false, data, summary: 'No demos found for this filter.' };
+    return { ok: true, data, summary: `Ready to copy ${list.length} demos (${when}).`, sideEffect: { type: 'copy_demos_list', payload: { when, text, count: list.length } } };
   }
 
   if (action.action === 'add_student_link') {

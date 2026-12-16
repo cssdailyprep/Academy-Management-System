@@ -492,6 +492,10 @@ export function ChatPanel({
   activeConversationId,
   onOpenConversation,
   onDeleteConversation,
+  queuedMessages = [],
+  onRemoveQueued,
+  onEditQueued,
+  onSendQueuedNow,
   member,
   isAdmin,
   canApplyActions = true,
@@ -562,6 +566,12 @@ export function ChatPanel({
     feedRef.current.scrollTop = feedRef.current.scrollHeight;
     setIsNearBottom(true);
   }, [pendingAction]);
+
+  useEffect(() => {
+    if (!queuedMessages.length || !feedRef.current) return;
+    feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    setIsNearBottom(true);
+  }, [queuedMessages.length]);
 
   const handleFeedScroll = () => {
     const el = feedRef.current;
@@ -1225,9 +1235,8 @@ export function ChatPanel({
                     <button
                       key={card.label}
                       type="button"
-                      disabled={aiBusy}
                       onClick={() => sendChat(card.prompt)}
-                      className="group flex items-center gap-3 rounded-xl border border-line bg-white px-3.5 py-3 text-left shadow-2xs transition hover:border-brand/35 hover:bg-mint/35 disabled:opacity-50"
+                      className="group flex items-center gap-3 rounded-xl border border-line bg-white px-3.5 py-3 text-left shadow-2xs transition hover:border-brand/35 hover:bg-mint/35"
                     >
                       <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-pale text-brand-2 transition group-hover:bg-white">
                         <Icon size={16} />
@@ -1392,6 +1401,31 @@ export function ChatPanel({
             </div>
           )}
 
+          {queuedMessages.length > 0 && (
+            <div className="border-b border-line/70 bg-pale/50 px-3 py-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+                  <ListChecks size={12} className="text-brand" />
+                  <span>Queued messages ({queuedMessages.length})</span>
+                </div>
+                <span className="text-[10px] text-muted">Sends automatically after the current reply</span>
+              </div>
+              <div className="space-y-1.5">
+                {queuedMessages.map((q, idx) => (
+                  <div key={q.id} className="flex items-start gap-2 rounded-lg border border-line bg-white px-2.5 py-2">
+                    <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-brand/10 text-[10px] font-bold text-brand">{idx + 1}</span>
+                    <p className="min-w-0 flex-1 break-words text-[11px] leading-5 text-ink">{q.content}</p>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" onClick={() => onSendQueuedNow?.(q.id)} className="rounded-md px-1.5 py-1 text-[10px] font-semibold text-brand transition hover:bg-mint" title={aiBusy ? "Move to next in queue (sends after current reply)" : "Send this now"}>{aiBusy ? 'Next' : 'Send'}</button>
+                      <button type="button" onClick={() => onEditQueued?.(q.id)} className="rounded-md px-1.5 py-1 text-[10px] font-semibold text-muted transition hover:bg-pale hover:text-ink" title="Edit queued message">Edit</button>
+                      <button type="button" onClick={() => onRemoveQueued?.(q.id)} className="grid size-6 place-items-center rounded-md text-muted transition hover:bg-danger/10 hover:text-danger" title="Remove queued message" aria-label="Remove queued message"><X size={12} /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="px-3.5 pb-1 pt-2.5" onClick={() => inputRef.current?.focus()}>
             <textarea
               ref={inputRef}
@@ -1407,7 +1441,7 @@ export function ChatPanel({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!aiBusy && chatText.trim()) sendChat();
+                  if (chatText.trim()) sendChat();
                 }
               }}
             />
@@ -1453,9 +1487,8 @@ export function ChatPanel({
               <div className="relative">
                 <button
                   type="button"
-                  disabled={aiBusy}
                   onClick={() => setOpenMenu((m) => (m === 'prompts' ? null : 'prompts'))}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-45 ${
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
                     openMenu === 'prompts'
                       ? 'border-brand bg-mint text-brand'
                       : 'border-line bg-pale/60 text-muted hover:border-brand/30 hover:bg-white hover:text-ink'
@@ -1492,20 +1525,38 @@ export function ChatPanel({
             <div className="flex items-center gap-2">
               {!isCompact && (
                 <span className="hidden text-[11px] text-muted sm:inline">
-                  Enter to send
+                  {aiBusy ? 'Enter to queue' : 'Enter to send'}
                 </span>
               )}
               {aiBusy ? (
-                <button
-                  type="button"
-                  onClick={onStop}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-danger px-3 text-[11px] font-semibold text-white shadow-xs transition hover:bg-danger/90"
-                  title="Stop generating"
-                  aria-label="Stop generating"
-                >
-                  <Square size={10} fill="currentColor" />
-                  <span>Stop</span>
-                </button>
+                <>
+                  <button
+                    id="chat-send"
+                    type="button"
+                    onClick={() => sendChat()}
+                    disabled={!chatText.trim()}
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold transition ${
+                      chatText.trim()
+                        ? 'bg-brand text-white shadow-xs hover:bg-brand-2'
+                        : 'border border-line bg-pale text-muted disabled:opacity-100'
+                    }`}
+                    aria-label="Queue message"
+                    title="Queue this message to send after the current reply"
+                  >
+                    <ArrowUp size={13} />
+                    <span>Queue</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStop}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-danger px-3 text-[11px] font-semibold text-white shadow-xs transition hover:bg-danger/90"
+                    title="Stop generating and clear queued messages"
+                    aria-label="Stop generating"
+                  >
+                    <Square size={10} fill="currentColor" />
+                    <span>Stop</span>
+                  </button>
+                </>
               ) : (
                 <button
                   id="chat-send"

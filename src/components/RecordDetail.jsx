@@ -5,6 +5,8 @@ import {
   CalendarPlus,
   Check,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   GraduationCap,
@@ -21,7 +23,10 @@ import {
 } from 'lucide-react';
 import { TABLES, WEEKDAYS, buildPaymentShareText, fmtFee, normalize, prettyDate, todayISO, whatsappHref } from '../lib/constants.js';
 import { buildDemoShareContent } from '../lib/demoShare.js';
+import { buildTeacherInfoText } from '../lib/teacherMessages.js';
 import { copyFormattedContent } from '../lib/richCopy.js';
+import { buildQuickCopyText } from '../lib/quickCopyHub.js';
+import { buildAttendanceDetailsMessage, buildRecordDetailsMessage, copyTextToClipboard } from '../lib/shareMessages.js';
 import {
   checkTeacherAvailability,
   formatWeeklyHours,
@@ -62,6 +67,9 @@ export function RecordDetail({
   onOpenStudentCalendar,
   askPrompt,
   onClose,
+  onCopyRecord,
+  recordPosition,
+  onNavigateRecord,
 }) {
   const { canEdit, canManageStaff, can, canEditTable, member } = usePermissions();
   const canModifyThisRecord = table === 'users' ? canManageStaff : (canEditTable ? canEditTable(table) : canEdit);
@@ -74,6 +82,8 @@ export function RecordDetail({
   const [copiedPayment, setCopiedPayment] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedDemoInfo, setCopiedDemoInfo] = useState(false);
+  const [copiedTeacherInfo, setCopiedTeacherInfo] = useState(false);
+  const [copiedAllDetails, setCopiedAllDetails] = useState(false);
   const [teacherDetailTab, setTeacherDetailTab] = useState('students');
   const [teacherStudentQuery, setTeacherStudentQuery] = useState('');
   const [teacherClassDay, setTeacherClassDay] = useState('All');
@@ -186,6 +196,33 @@ export function RecordDetail({
     go('Tasks', { selected: task });
   };
   const matchedDemoStudent = table === 'demos' ? findStudent(row.name) : null;
+  const copyAllDetails = async () => {
+    let text = '';
+    if (table === 'teachers') {
+      text = buildQuickCopyText(data, row.name, 'full', todayISO(), can('students'));
+    } else if (table === 'sessions') {
+      text = buildAttendanceDetailsMessage(row, row.name || findStudent(row.student)?.name || row.student);
+    } else {
+      const allowedFields = Object.keys(row || {}).filter((key) => {
+        if (key === 'course') return can('students');
+        if (['plan', 'days', 'payment', 'paymentAmount', 'paymentDate', 'fee'].includes(key)) return canFinance;
+        return true;
+      });
+      text = buildRecordDetailsMessage(row, { title: `${cfg?.singular || 'Record'} — ${displayName}`, includeFields: allowedFields });
+    }
+    const copied = await copyTextToClipboard(text);
+    setCopiedAllDetails(copied);
+    window.setTimeout(() => setCopiedAllDetails(false), 1600);
+  };
+  const handleCopyAllDetails = async () => {
+    if (onCopyRecord) {
+      await onCopyRecord();
+      setCopiedAllDetails(true);
+      window.setTimeout(() => setCopiedAllDetails(false), 1600);
+      return;
+    }
+    await copyAllDetails();
+  };
 
   const content = (
     <div className="flex min-h-0 flex-col">
@@ -779,6 +816,20 @@ export function RecordDetail({
                 <span className="text-[10px] text-muted">Today</span>
               </div>
             </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="w-full"
+              onClick={async () => {
+                const text = buildTeacherInfoText(data, row.name, { includeCourses: can ? can('students') : canEdit });
+                const ok = await copyFormattedContent(text);
+                setCopiedTeacherInfo(ok);
+                if (ok) setTimeout(() => setCopiedTeacherInfo(false), 1800);
+              }}
+            >
+              {copiedTeacherInfo ? <Check size={13} /> : <Copy size={13} />}
+              {copiedTeacherInfo ? 'Copied Teacher Info' : 'Copy Teacher Info & Weekly Classes'}
+            </Button>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-line bg-white py-2">
                 <b className="block font-display text-sm text-brand">
@@ -1278,6 +1329,36 @@ export function RecordDetail({
       sub={`${cfg.singular}${row.status ? ` · ${row.status}` : ''}`}
       onClose={onClose}
       maxWidth="max-w-[640px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={handleCopyAllDetails}>
+            {copiedAllDetails ? <Check size={14} /> : <Copy size={14} />} {copiedAllDetails ? 'Copied' : 'Copy all details'}
+          </Button>
+          {Number.isFinite(recordPosition?.index) && Number.isFinite(recordPosition?.total) && (
+            <>
+              <span className="mr-auto text-xs font-medium text-muted">
+                {recordPosition.index + 1} of {recordPosition.total}
+              </span>
+              <Button
+                variant="secondary"
+                onClick={() => onNavigateRecord?.(-1)}
+                disabled={!recordPosition.index}
+                aria-label="Previous record"
+              >
+                <ChevronLeft size={14} /> Previous
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => onNavigateRecord?.(1)}
+                disabled={recordPosition.index >= recordPosition.total - 1}
+                aria-label="Next record"
+              >
+                Next <ChevronRight size={14} />
+              </Button>
+            </>
+          )}
+        </>
+      }
     >
       {content}
     </ModalShell>

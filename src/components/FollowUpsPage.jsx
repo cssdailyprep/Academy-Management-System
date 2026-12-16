@@ -16,6 +16,7 @@ import {
   UserCheck,
   UserX,
   Video,
+  X,
 } from 'lucide-react';
 import {
   ACADEMY_FEE_PLANS,
@@ -594,6 +595,12 @@ export function FollowUpsPage({
     });
   }, [items, filter, query]);
 
+  const hasFollowUpFilters = Boolean(filter !== 'All' || query.trim());
+  const clearFollowUpFilters = () => {
+    setFilter('All');
+    setQuery('');
+  };
+
   const copyShareInfo = (item) => {
     const text = buildPaymentShareText({
       studentName: item.name,
@@ -612,19 +619,17 @@ export function FollowUpsPage({
         eyebrow="ADMISSIONS & PAYMENT PIPELINE"
         title="Follow-ups"
         sub="Post-demo and committed students waiting for fee confirmation stay here — never cluttering Enrolled Students or creating missing-teacher tasks until paid."
+        primaryAction={
+          <>
+            <Button variant="soft" onClick={() => askPrompt?.('Review all follow-ups awaiting payment and suggest who to message today.')}><Sparkles size={15} /> Ask Assistant</Button>
+            {canAdmissions && <Button variant="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> Add Follow-up</Button>}
+          </>
+        }
         action={
           <>
             <Button variant="secondary" onClick={() => go?.('Payment Details')}>
               <Copy size={15} /> Payment Details
             </Button>
-            <Button variant="secondary" onClick={() => askPrompt?.('Review all follow-ups awaiting payment and suggest who to message today.')}>
-              <Sparkles size={15} /> Ask Assistant
-            </Button>
-            {canAdmissions && (
-              <Button variant="primary" onClick={() => setAddOpen(true)}>
-                <Plus size={15} /> Add Follow-up
-              </Button>
-            )}
           </>
         }
       />
@@ -721,7 +726,7 @@ export function FollowUpsPage({
             })}
           </div>
 
-          <div className="relative w-full sm:w-64">
+          <div className="order-last relative ml-auto w-full sm:w-64 max-sm:ml-0">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="text"
@@ -731,6 +736,11 @@ export function FollowUpsPage({
               className="h-9 w-full rounded-lg border border-line bg-pale/50 pl-8 pr-3 text-xs text-ink outline-0 transition focus:border-brand focus:bg-white"
             />
           </div>
+          {hasFollowUpFilters && (
+            <Button size="sm" variant="secondary" onClick={clearFollowUpFilters}>
+              <X size={13} /> Clear filters
+            </Button>
+          )}
         </div>
 
         {/* List */}

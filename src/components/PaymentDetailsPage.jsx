@@ -129,7 +129,7 @@ export function PaymentDetailsPage({ data, onNotify, askPrompt }) {
         eyebrow="FEES & BANK ACCOUNT"
         title="Payment Details"
         sub="Monthly fee plans, HBL QR code, bank account details, and quick plain-text copy-paste messages for students."
-        action={
+        primaryAction={
           askPrompt ? (
             <Button
               variant="soft"

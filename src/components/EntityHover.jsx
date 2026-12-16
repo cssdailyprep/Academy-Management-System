@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GraduationCap, UserRound, Video } from 'lucide-react';
-import { fmtFee, normalize, pktClock, prettyDate } from '../lib/constants.js';
-import { formatWeeklyHours, getTeacherWeeklyHours } from '../lib/syncEngine.js';
+import { Check, Copy, GraduationCap, UserRound, Video } from 'lucide-react';
+import { fmtFee, normalize, pktClock, prettyDate, todayISO } from '../lib/constants.js';
+import { formatWeeklyHours, getStudentSummary, getTeacherWeeklyHours } from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { Badge } from './ui.jsx';
+import { buildQuickCopyText } from '../lib/quickCopyHub.js';
+import { buildRecordDetailsMessage, copyTextToClipboard } from '../lib/shareMessages.js';
 
 /**
  * Hover quick-preview + click-to-open modal behaviour for people records
@@ -81,6 +83,12 @@ export function entityPreviewRows(kind, rec, data, { hideCommercial = false } = 
     );
     if (students.length || slots.length) {
       push('Students', `${students.length} enrolled · ${slots.length} weekly classes`);
+      if (!hideCommercial && students.length) {
+        push('Assigned students', students.map((student) => `${student.name}${student.course ? ` (${student.course})` : ''}`).join(', '));
+      }
+      if (slots.length) {
+        push('Weekly classes', slots.map((slot) => `${String(slot.weekday || '').slice(0, 3)} ${timeText(slot.time)} — ${slot.studentName || 'Student'}`).join('; '));
+      }
     }
     return rows;
   }
@@ -102,7 +110,14 @@ export function entityPreviewRows(kind, rec, data, { hideCommercial = false } = 
     push('Class time', timeText(rec.time));
     push('Joined', rec.joined ? prettyDate(rec.joined) : '');
   }
+  if (kind === 'student') {
+    const summary = getStudentSummary(rec, data);
+    if (summary?.markedTotal) push('Attendance', `${summary.present} present · ${summary.absent} absent · ${summary.excused} excused`);
+    if (summary?.pendingCount) push('Pending classes', summary.pendingCount);
+  }
   push('Phone', rec.whatsapp || rec.contact);
+  push('Email', rec.email);
+  if (kind === 'student') push('Zoom', rec.zoom);
   if (!hideCommercial) {
     push('Payment', rec.payment ? (rec.fee ? `${rec.payment} · ${fmtFee(rec.fee)}` : rec.payment) : '');
   }
@@ -120,12 +135,15 @@ export function EntityHover({
   className = '',
   children,
   as = 'span',
+  extraRows = [],
+  copyTextOverride = '',
 }) {
   const lookupKey = studentId || teacherId || demoId || name;
   const record = resolveEntity(data, kind, lookupKey);
   const displayName = String(name || record?.name || record?.person || '').trim();
 
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0, flip: false });
   const anchorRef = useRef(null);
   const timerRef = useRef(null);
@@ -146,10 +164,10 @@ export function EntityHover({
     const el = anchorRef.current;
     if (!el || typeof window === 'undefined') return;
     const rect = el.getBoundingClientRect();
-    const cardW = Math.min(280, window.innerWidth - 24);
+    const cardW = Math.min(360, window.innerWidth - 24);
     let left = rect.left;
     if (left + cardW > window.innerWidth - 12) left = Math.max(12, window.innerWidth - cardW - 12);
-    const flip = rect.bottom + 220 > window.innerHeight;
+    const flip = rect.bottom + 330 > window.innerHeight;
     setPos({ top: flip ? rect.top : rect.bottom, left, flip });
   }, []);
 
@@ -190,7 +208,7 @@ export function EntityHover({
   const Tag = as === 'button' ? 'button' : 'span';
   const meta = KIND_META[kind] || KIND_META.student;
   const Icon = meta.icon;
-  const rows = entityPreviewRows(kind, record, data, { hideCommercial });
+  const rows = [...entityPreviewRows(kind, record, data, { hideCommercial }), ...(Array.isArray(extraRows) ? extraRows.filter((row) => row?.value) : [])];
   const status = record?.status || (kind === 'demo' ? 'Scheduled' : '');
   const canOpen = Boolean(onOpen && record);
   const isTouchOnly = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
@@ -201,6 +219,24 @@ export function EntityHover({
     clearTimers();
     setOpen(false);
     onOpen(record);
+  };
+
+  const handleCopy = async (e) => {
+    e.stopPropagation();
+    if (!record) return;
+    const copyText = copyTextOverride || (kind === 'teacher'
+      ? buildQuickCopyText(data, record.name, 'full', todayISO(), canStudents)
+      : buildRecordDetailsMessage(record, {
+          title: `${meta.label} — ${displayName}`,
+          includeFields: Object.keys(record).filter((key) => {
+            if (key === 'course') return canStudents;
+            if (['plan', 'days', 'payment', 'paymentAmount', 'paymentDate', 'fee'].includes(key)) return !hideCommercial;
+            return true;
+          }),
+        }));
+    const ok = await copyTextToClipboard(copyText);
+    setCopied(ok);
+    window.setTimeout(() => setCopied(false), 1600);
   };
 
   if (!displayName) return null;
@@ -233,7 +269,7 @@ export function EntityHover({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed z-[90] w-[280px] max-w-[calc(100vw-24px)] rounded-xl border border-line bg-white p-3 shadow-2xl"
+            className="fixed z-[90] w-[360px] max-w-[calc(100vw-24px)] rounded-xl border border-line bg-white p-3 shadow-2xl"
             style={
               pos.flip
                 ? { left: pos.left, bottom: `calc(100dvh - ${pos.top}px + 8px)` }
@@ -241,7 +277,8 @@ export function EntityHover({
             }
             onMouseEnter={cancelClose}
             onMouseLeave={scheduleClose}
-            role="tooltip"
+            role="dialog"
+            aria-label={`${meta.label} quick details for ${displayName}`}
           >
             <div className="flex items-start gap-2.5">
               <span className="grid size-9 shrink-0 place-items-center rounded-full bg-mint text-brand">
@@ -258,11 +295,11 @@ export function EntityHover({
               )}
             </div>
             {rows.length > 0 ? (
-              <div className="mt-2.5 space-y-1 border-t border-line pt-2.5">
+              <div className="mt-2.5 grid max-h-64 grid-cols-2 gap-x-4 gap-y-1.5 overflow-y-auto border-t border-line pt-2.5">
                 {rows.map((r) => (
-                  <div key={r.label} className="flex items-baseline justify-between gap-3 text-xs">
+                  <div key={r.label} className="min-w-0 text-xs">
                     <span className="shrink-0 text-muted">{r.label}</span>
-                    <span className="min-w-0 flex-1 break-words text-right font-medium text-ink">
+                    <span className="block min-w-0 break-words font-semibold text-ink">
                       {r.value}
                     </span>
                   </div>
@@ -272,9 +309,13 @@ export function EntityHover({
               <p className="mt-2.5 border-t border-line pt-2.5 text-xs text-muted">No extra details saved yet.</p>
             )}
             {canOpen && (
-              <p className="mt-2.5 flex items-center gap-1.5 border-t border-line pt-2 text-[11px] font-semibold text-brand">
-                Click name to open full details
-              </p>
+              <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-line pt-2">
+                <span className="text-[11px] font-medium text-muted">Click name for full details</span>
+                <button type="button" onClick={handleCopy} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 text-xs font-semibold text-brand hover:bg-mint">
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  {copied ? 'Copied' : 'Copy details'}
+                </button>
+              </div>
             )}
             <span className="pointer-events-none absolute -left-px -right-px top-0 h-0.5 rounded-full bg-brand/70" />
           </div>,

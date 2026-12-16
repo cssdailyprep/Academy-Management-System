@@ -743,7 +743,7 @@ export function ZoomPage({
         eyebrow="ZOOM"
         title="Zoom Meetings"
         sub="Create demo and class meetings, send join links on WhatsApp, and track attendance automatically."
-        action={
+        primaryAction={
           <Button variant="secondary" size="sm" onClick={() => askPrompt?.('Create a Zoom meeting for today\'s demo')}>
             <Video size={14} /> Ask SYB Agent
           </Button>

@@ -6,8 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleHelp,
+  Copy,
   FileUp,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -15,9 +17,10 @@ import {
 import { WEEKDAYS, normalize, prettyDate, shiftDate, todayISO } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
 import { getDaySessions } from '../lib/syncEngine.js';
-import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
+import { Badge, Button, Card, EmptyState, ModalShell, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
+import { buildScheduleItemMessage, buildScheduleListMessage, copyTextToClipboard } from '../lib/shareMessages.js';
 
 const SCHEDULE_SORTS = {
   Daily: [
@@ -61,11 +64,13 @@ export function SchedulePage({
   exportTable,
   fileRef,
   askPrompt,
+  onNotify,
 }) {
   const { canEdit, can } = usePermissions();
   const canSchedule = can ? can('attendance') : canEdit;
   const today = todayISO();
   const [tab, setTab] = useState(initialTab);
+  const [detailItem, setDetailItem] = useState(null);
 
   const openTeacher = (name) => {
     if (!name || !go) return;
@@ -172,42 +177,66 @@ export function SchedulePage({
     [data.slots, slotStatusFilter, teacherFilter, slotQuery, sortsByTab.Slots]
   );
 
+  const hasScheduleFilters = Boolean(
+    teacherFilter !== 'All' || kindFilter !== 'All' || slotStatusFilter !== 'All' ||
+    slotQuery.trim() || !includeReviewInWeekly
+  );
+  const clearScheduleFilters = () => {
+    setKindFilter('All');
+    setTeacherFilter('All');
+    setSlotStatusFilter('All');
+    setIncludeReviewInWeekly(true);
+    setSlotQuery('');
+  };
+
+  const scheduleItemsToCopy = tab === 'Daily' ? dailyItems : tab === 'Weekly' ? weeklySlots : allSlots;
+  const scheduleShareTitle = tab === 'Daily'
+    ? `Class Schedule — ${prettyDate(date)}`
+    : tab === 'Weekly' ? 'Weekly Class Timetable' : 'Recurring Classes';
+  const copySchedule = async () => {
+    const text = buildScheduleListMessage(scheduleItemsToCopy, {
+      date: tab === 'Daily' ? date : '',
+      title: scheduleShareTitle,
+    });
+    if (!text) {
+      onNotify?.('There are no schedule details to copy for the current date and filters.');
+      return;
+    }
+    const copied = await copyTextToClipboard(text);
+    onNotify?.(copied ? `${scheduleShareTitle} copied — ready to paste.` : 'Could not copy the schedule. Please try again.');
+  };
+  const copyScheduleItem = async (item) => {
+    const text = buildScheduleItemMessage(item, item.date || (tab === 'Daily' ? date : ''));
+    const copied = await copyTextToClipboard(text);
+    onNotify?.(copied ? 'Class details copied — ready to paste.' : 'Could not copy the class details. Please try again.');
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
         eyebrow="CLASSES & TIMETABLE"
         title="Class Timetable"
         sub="View daily classes, weekly timetable, and recurring class timings."
-        action={
+        primaryAction={
           <>
-            <Button
-              variant="soft"
-              onClick={() => askPrompt('Check today and weekly schedule for teacher conflicts or gaps')}
-            >
+            <Button variant="soft" onClick={() => askPrompt('Check today and weekly schedule for teacher conflicts or gaps')}>
               <Sparkles size={14} /> Check Schedule Conflicts
             </Button>
-            {tab === 'Slots' && (
-              <>
-                <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-                  <FileUp size={14} /> Import
-                </Button>
-                <Button variant="secondary" onClick={() => exportTable('slots')}>
-                  <ArrowDownToLine size={14} /> Export
-                </Button>
-              </>
-            )}
-            {canSchedule && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  setModal(tab === 'Daily' ? { type: 'quick-add' } : { type: 'record', table: 'slots' })
-                }
-              >
-                <Plus size={15} /> {tab === 'Daily' ? 'Add Class / Demo' : 'Add Weekly Class'}
-              </Button>
-            )}
+            {canSchedule && <Button variant="primary" onClick={() => setModal(tab === 'Daily' ? { type: 'quick-add' } : { type: 'record', table: 'slots' })}>
+              <Plus size={15} /> {tab === 'Daily' ? 'Add Class / Demo' : 'Add Weekly Class'}
+            </Button>}
           </>
         }
+        action={tab === 'Slots' ? (
+          <>
+            <Button variant="secondary" onClick={() => fileRef.current?.click()}>
+              <FileUp size={14} /> Import
+            </Button>
+            <Button variant="secondary" onClick={() => exportTable('slots')}>
+              <ArrowDownToLine size={14} /> Export
+            </Button>
+          </>
+        ) : null}
       />
 
       <Card className="overflow-hidden">
@@ -231,6 +260,10 @@ export function SchedulePage({
               </button>
             ))}
           </div>
+
+          <Button className="ml-auto" variant="secondary" onClick={copySchedule} disabled={!scheduleItemsToCopy.length}>
+            <Copy size={14} /> Copy Schedule
+          </Button>
 
           <div className="flex flex-wrap items-center gap-2">
             {tab === 'Daily' && (
@@ -314,7 +347,7 @@ export function SchedulePage({
             )}
 
             {tab !== 'Daily' && (
-              <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5">
+              <div className="order-last ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
                 <Search size={14} className="text-muted" />
                 <input
                   value={slotQuery}
@@ -342,6 +375,11 @@ export function SchedulePage({
               sort={activeSort}
               onChange={updateActiveSort}
             />
+            {hasScheduleFilters && (
+              <Button size="sm" variant="secondary" onClick={clearScheduleFilters}>
+                <RotateCcw size={13} /> Clear filters
+              </Button>
+            )}
           </div>
         </div>
 
@@ -363,7 +401,7 @@ export function SchedulePage({
               />
             ) : (
               <>
-                {/* Mobile Cards */}
+                {/* Keep rows in cards until the timetable has enough room for every column. */}
                 <div className="divide-y divide-line xl:hidden">
                   {dailyItems.map((x) => (
                     <div key={x.id} className="flex flex-col gap-2.5 p-4">
@@ -397,28 +435,34 @@ export function SchedulePage({
                       <div className="flex items-center justify-between gap-2">
                         <Badge status={x.studentMark || x.status}>{x.studentMark || x.status || 'Scheduled'}</Badge>
                         {x.template ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => onCreateSessionFromTemplate(x, date)}
-                          >
-                            <Plus size={13} /> Add to Attendance
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button size="sm" variant="ghost" onClick={() => setDetailItem({ ...x, date })}>Details</Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => onCreateSessionFromTemplate(x, date)}
+                            >
+                              <Plus size={13} /> Add to Attendance
+                            </Button>
+                          </div>
                         ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => go(x.kind === 'Demo' ? 'Demos' : 'Attendance')}
-                          >
-                            Open <ChevronRight size={14} />
-                          </Button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button size="sm" variant="ghost" onClick={() => setDetailItem({ ...x, date })}>Details</Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => go(x.kind === 'Demo' ? 'Demos' : 'Attendance')}
+                            >
+                              Open <ChevronRight size={14} />
+                            </Button>
+                          </div>
                         )}
                       </div>
                     </div>
                   ))}
                 </div>
 
-                {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+                {/* Wide desktop table — explicit column widths keep controls readable. */}
                 <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
                     <colgroup>
@@ -482,6 +526,9 @@ export function SchedulePage({
                           </td>
                           <td className="px-4 py-3 text-right align-middle">
                             <div className="inline-flex items-center gap-1.5">
+                              <Button size="sm" variant="ghost" onClick={() => setDetailItem({ ...x, date })}>
+                                Details
+                              </Button>
                               {x.kind === 'Class' && onQuickMark && (
                                 <>
                                   {['Present', 'Absent', 'Excused'].map((v) => (
@@ -559,11 +606,11 @@ export function SchedulePage({
                           key={slot.id}
                           role="button"
                           tabIndex={0}
-                          onClick={() => setModal({ type: 'record', table: 'slots', record: slot })}
+                          onClick={() => setDetailItem(slot)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              setModal({ type: 'record', table: 'slots', record: slot });
+                              setDetailItem(slot);
                             }
                           }}
                           className="flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition hover:bg-white"
@@ -657,6 +704,9 @@ export function SchedulePage({
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => setDetailItem(slot)}>
+                          Details
+                        </Button>
                         {canSchedule && (
                           <>
                             <Button
@@ -736,6 +786,9 @@ export function SchedulePage({
                           </td>
                           <td className="px-4 py-3 text-right align-middle">
                             <div className="inline-flex gap-1.5">
+                              <Button size="sm" variant="ghost" onClick={() => setDetailItem(slot)}>
+                                Details
+                              </Button>
                               {slot.status === 'Review' && onApproveSlot && slot.teacher && slot.time && (
                                 <Button
                                   size="sm"
@@ -773,6 +826,82 @@ export function SchedulePage({
           </>
         )}
       </Card>
+
+      {detailItem && (
+        <ModalShell
+          eyebrow="CLASS TIMETABLE"
+          title={`${detailItem.kind || detailItem.type || 'Class'} Details`}
+          sub={detailItem.name || detailItem.studentName || detailItem.student || 'Scheduled class'}
+          onClose={() => setDetailItem(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => copyScheduleItem(detailItem)}>
+                <Copy size={14} /> Copy Details
+              </Button>
+              {canSchedule && (
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const table = detailItem.kind === 'Demo' || detailItem.type === 'Demo'
+                      ? 'demos'
+                      : detailItem.weekday || detailItem.template || detailItem.slotId ? 'slots' : 'sessions';
+                    const record = detailItem.template
+                      ? (data?.slots || []).find((slot) => slot.id === detailItem.slotId) || detailItem
+                      : detailItem;
+                    setDetailItem(null);
+                    setModal({ type: 'record', table, record });
+                  }}
+                >
+                  Edit Details
+                </Button>
+              )}
+            </>
+          }
+        >
+          <div className="divide-y divide-line rounded-xl border border-line bg-pale/40 px-3">
+            <div className="py-2.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Student</span>
+              <b className="mt-0.5 block break-words text-xs text-ink">
+                {detailItem.name || detailItem.studentName || detailItem.student || 'Not assigned'}
+              </b>
+            </div>
+            <div className="py-2.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Date / Day</span>
+              <b className="mt-0.5 block break-words text-xs text-ink">
+                {detailItem.date ? prettyDate(detailItem.date) : detailItem.weekday || 'Not set'}
+              </b>
+            </div>
+            <div className="py-2.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Time</span>
+              <b className="mt-0.5 block break-words text-xs text-ink"><TimeTag t={detailItem.time} empty="Not set" /></b>
+            </div>
+            <div className="py-2.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Teacher</span>
+              <b className="mt-0.5 block break-words text-xs text-ink">{detailItem.teacher || 'Not assigned'}</b>
+            </div>
+            {(detailItem.course || detailItem.status || detailItem.studentMark || detailItem.teacherMark) && (
+              <div className="flex flex-wrap gap-x-5 gap-y-2 py-2.5 text-xs">
+                {detailItem.course && <span><b>Course:</b> {detailItem.course}</span>}
+                {detailItem.status && <span><b>Status:</b> {detailItem.status}</span>}
+                {detailItem.studentMark && <span><b>Student:</b> {detailItem.studentMark}</span>}
+                {detailItem.teacherMark && <span><b>Teacher:</b> {detailItem.teacherMark}</span>}
+              </div>
+            )}
+            {detailItem.makeupForDate && (
+              <div className="py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Coverup for</span>
+                <b className="mt-0.5 block break-words text-xs text-ink">{prettyDate(detailItem.makeupForDate)}</b>
+              </div>
+            )}
+            {detailItem.notes && (
+              <div className="py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-muted">Notes</span>
+                <p className="mt-0.5 break-words text-xs leading-relaxed text-ink">{detailItem.notes}</p>
+              </div>
+            )}
+          </div>
+        </ModalShell>
+      )}
 
       <div className="flex items-center gap-2 px-1 text-xs text-muted">
         <CircleHelp size={15} className="shrink-0" />

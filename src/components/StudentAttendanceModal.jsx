@@ -40,6 +40,41 @@ const CELL_STYLES = {
   disabled: 'cursor-not-allowed border-line/50 bg-pale/55 text-muted/40',
 };
 
+// Module-level on purpose: an inline component re-created inside
+// StudentAttendanceModal re-mounts on every render, which drops input
+// focus whenever the modal re-renders (e.g. while typing in the coverup
+// form). Stable identity = no remounts.
+function MarkButtons({ row, field, onMark }) {
+  return (
+    <div className="inline-flex gap-1">
+      {['Present', 'Absent', 'Excused'].map((v) => {
+        const active = row[field] === v;
+        const activeCls =
+          v === 'Present'
+            ? 'border-brand/50 bg-mint text-brand'
+            : v === 'Absent'
+              ? 'border-danger/50 bg-danger/10 text-danger'
+              : 'border-gold/50 bg-[#fdf4e4] text-gold';
+        return (
+          <button
+            key={v}
+            type="button"
+            title={v}
+            onClick={() => onMark?.(row, field, v)}
+            className={`h-7 w-7 rounded-md border text-[11px] font-bold transition ${
+              active
+                ? activeCls
+                : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+            }`}
+          >
+            {v[0]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 const CELL_TAG = {
   present: 'Present',
   absent: 'Absent',
@@ -200,35 +235,6 @@ export function StudentAttendanceModal({
     setCoverupOpen(false);
     jumpToDate(coverupForm.date);
   };
-
-  const MarkButtons = ({ row, field }) => (
-    <div className="inline-flex gap-1">
-      {['Present', 'Absent', 'Excused'].map((v) => {
-        const active = row[field] === v;
-        const activeCls =
-          v === 'Present'
-            ? 'border-brand/50 bg-mint text-brand'
-            : v === 'Absent'
-              ? 'border-danger/50 bg-danger/10 text-danger'
-              : 'border-gold/50 bg-[#fdf4e4] text-gold';
-        return (
-          <button
-            key={v}
-            type="button"
-            title={v}
-            onClick={() => onMark?.(row, field, v)}
-            className={`h-7 w-7 rounded-md border text-[11px] font-bold transition ${
-              active
-                ? activeCls
-                : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-            }`}
-          >
-            {v[0]}
-          </button>
-        );
-      })}
-    </div>
-  );
 
   const missedNeedingCoverup = calendar.coverupLedger.missedItems.filter(
     (x) => x.status === 'Needs Coverup'
@@ -602,11 +608,11 @@ export function StudentAttendanceModal({
                           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] font-semibold text-muted">Student:</span>
-                              <MarkButtons row={sess} field="studentMark" />
+                              <MarkButtons row={sess} field="studentMark" onMark={onMark} />
                             </div>
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] font-semibold text-muted">Teacher:</span>
-                              <MarkButtons row={sess} field="teacherMark" />
+                              <MarkButtons row={sess} field="teacherMark" onMark={onMark} />
                             </div>
                           </div>
                         )}

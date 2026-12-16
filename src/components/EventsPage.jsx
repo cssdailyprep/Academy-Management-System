@@ -18,6 +18,9 @@ import {
   Users,
   Video,
   X,
+  Copy,
+  Download,
+  FileUp,
 } from 'lucide-react';
 import {
   EVENT_CATEGORIES,
@@ -34,6 +37,12 @@ import { checkTeacherAvailability, getCalendarEvents, getDayActivity } from '../
 import { usePermissions } from '../lib/permissions.js';
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader, SlideOverDrawer, SortControl, StatCard, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
+import { QuickCopyHubPage } from './QuickCopyHubPage.jsx';
+import {
+  buildCalendarDayMessage,
+  buildCalendarItemMessage,
+  copyTextToClipboard,
+} from '../lib/shareMessages.js';
 
 const TODAY_EVENT_SORTS = [
   { key: 'time', label: 'Time', type: 'time', getValue: (it) => (it.allDay ? '' : it.time) },
@@ -116,9 +125,13 @@ export function EventsPage({
   onDeleteEvent,
   onOpenQuickView,
   askPrompt,
+  onNotify,
+  onImportTable,
+  onExportRows,
 }) {
   const { canEdit, can } = usePermissions();
   const canEvents = can ? can('messaging') : canEdit;
+  const canImport = can ? can('manageBackups') : false;
   const today = todayISO();
   const [view, setView] = useState('Month');
   const [anchorDate, setAnchorDate] = useState(today);
@@ -136,6 +149,7 @@ export function EventsPage({
   const [calendarSort, setCalendarSort] = useState({ key: 'date', dir: 'asc' });
   const [activeItem, setActiveItem] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [quickCopyOpen, setQuickCopyOpen] = useState(false);
   const detailScrollRef = useRef(null);
 
   // If navigated from global search with a selected event
@@ -175,8 +189,8 @@ export function EventsPage({
   const queryRange = useMemo(() => {
     if (view === 'Month') return { startDate: monthInfo.startDate, endDate: monthInfo.endDate };
     if (view === 'Week') return { startDate: weekInfo.startDate, endDate: weekInfo.endDate };
-    return { startDate: shiftDate(today, -14), endDate: shiftDate(today, 45) };
-  }, [view, monthInfo, weekInfo, today]);
+    return { startDate: shiftDate(anchorDate, -14), endDate: shiftDate(anchorDate, 45) };
+  }, [view, monthInfo, weekInfo, anchorDate]);
 
   const rawItems = useMemo(
     () =>
@@ -201,6 +215,25 @@ export function EventsPage({
       );
   }, [rawItems, categoryFilter, teacherFilter, search]);
 
+  const exportableEvents = useMemo(() => (data.events || []).filter((event) =>
+    layers.events && event.status !== 'Cancelled' && event.date >= queryRange.startDate && event.date <= queryRange.endDate &&
+    (categoryFilter === 'All' || event.category === categoryFilter) &&
+    (teacherFilter === 'All' || (event.teacher || '') === teacherFilter) &&
+    (!search.trim() || [event.title, event.location, event.teacher, event.student, event.category, event.notes]
+      .some((value) => String(value || '').toLowerCase().includes(search.toLowerCase())))
+  ), [data.events, queryRange, categoryFilter, teacherFilter, search, layers.events]);
+
+  const hasCalendarFilters = Boolean(
+    categoryFilter !== 'All' || teacherFilter !== 'All' || search.trim() ||
+    Object.values(layers).some((visible) => !visible)
+  );
+  const clearCalendarFilters = () => {
+    setCategoryFilter('All');
+    setTeacherFilter('All');
+    setSearch('');
+    setLayers({ events: true, demos: true, classes: true, tasks: true });
+  };
+
   const dayItemSort = useMemo(
     () => (calendarSort.key === 'date' ? { key: 'time', dir: calendarSort.dir } : calendarSort),
     [calendarSort]
@@ -221,9 +254,11 @@ export function EventsPage({
   const dayItems = useMemo(() => itemsByDate.get(selectedDay) || [], [itemsByDate, selectedDay]);
 
   const todayActivity = useMemo(() => getDayActivity(today, data), [data, today]);
-  const sortedTodayItems = useMemo(
-    () => sortItems(todayActivity.items, todaySort, TODAY_EVENT_SORTS),
-    [todayActivity.items, todaySort]
+  const selectedDayActivity = useMemo(() => getDayActivity(selectedDay, data), [data, selectedDay]);
+  const selectedDayItems = useMemo(() => itemsByDate.get(selectedDay) || [], [itemsByDate, selectedDay]);
+  const sortedSelectedDayItems = useMemo(
+    () => sortItems(selectedDayItems, todaySort, TODAY_EVENT_SORTS),
+    [selectedDayItems, todaySort]
   );
 
   const next7Count = useMemo(
@@ -294,10 +329,32 @@ export function EventsPage({
       setAnchorDate(iso);
       setSelectedDay(iso);
     } else {
-      const next = shiftDate(anchorDate, dir * 7);
+      const next = shiftDate(anchorDate, dir * (view === 'Agenda' ? 30 : 7));
       setAnchorDate(next);
       setSelectedDay(next);
     }
+  };
+
+  const shiftSelectedDay = (dir) => {
+    const next = shiftDate(selectedDay, dir);
+    setSelectedDay(next);
+    setAnchorDate(next);
+  };
+
+  const copyDayDetails = async () => {
+    const text = buildCalendarDayMessage(sortedSelectedDayItems, selectedDay);
+    if (!text) {
+      onNotify?.(`There are no visible classes or events on ${prettyDate(selectedDay)} to copy.`);
+      return;
+    }
+    const copied = await copyTextToClipboard(text);
+    onNotify?.(copied ? `Schedule for ${prettyDate(selectedDay)} copied — ready to paste.` : 'Could not copy the schedule. Please try again.');
+  };
+
+  const copyCalendarItem = async (item) => {
+    const text = buildCalendarItemMessage(item);
+    const copied = await copyTextToClipboard(text);
+    onNotify?.(copied ? `${item.title || 'Event details'} copied — ready to paste.` : 'Could not copy these details. Please try again.');
   };
 
   const toggleLayer = (k) => setLayers((prev) => ({ ...prev, [k]: !prev[k] }));
@@ -447,6 +504,10 @@ export function EventsPage({
           )}
         </div>
 
+        <Button variant="secondary" className="w-full" onClick={() => copyCalendarItem(liveInspect)}>
+          <Copy size={14} /> Copy Full Details
+        </Button>
+
         {liveInspect.link && (
           <a
             href={liveInspect.link}
@@ -566,9 +627,22 @@ export function EventsPage({
         eyebrow="DAILY WORK · TASKS & EVENTS"
         title="Events & Calendar"
         sub="View today's classes, demos, meetings, and upcoming academy events in one calendar."
+        primaryAction={
+          <>
+            <Button variant="soft" onClick={() => askPrompt('Summarize upcoming academy events, demos, and teacher meetings for the next 7 days.')}>
+              <Sparkles size={14} /> Assistant Summary
+            </Button>
+            {canEvents && <Button
+              variant="primary"
+              onClick={() => setModal({ type: 'record', table: 'events', record: { date: selectedDay || today, time: '17:00', end: '17:30', status: 'Scheduled', category: 'Academy Event' } })}
+            >
+              <Plus size={15} /> Add event
+            </Button>}
+          </>
+        }
         action={
           <>
-            <div className="flex max-w-full flex-wrap rounded-lg border border-line bg-pale p-0.5">
+            <div className="mr-auto flex max-w-full flex-wrap rounded-lg border border-line bg-pale p-0.5">
               <button
                 type="button"
                 onClick={() => go('Tasks')}
@@ -584,30 +658,31 @@ export function EventsPage({
               </button>
             </div>
             <Button
-              variant="soft"
-              onClick={() =>
-                askPrompt('Summarize upcoming academy events, demos, and teacher meetings for the next 7 days.')
-              }
+              variant="secondary"
+              onClick={() => setQuickCopyOpen((o) => !o)}
             >
-              <Sparkles size={14} /> Assistant Summary
+              <Copy size={14} /> Quick Copy
             </Button>
-            {canEvents && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  setModal({
-                    type: 'record',
-                    table: 'events',
-                    record: { date: selectedDay || today, time: '17:00', end: '17:30', status: 'Scheduled', category: 'Academy Event' },
-                  })
-                }
-              >
-                <Plus size={15} /> Add event
-              </Button>
-            )}
+            {canImport && <Button variant="secondary" onClick={() => onImportTable?.('events')}><FileUp size={14} /> Import Events</Button>}
+            <Button variant="secondary" onClick={() => onExportRows?.('events', exportableEvents, 'xlsx')} disabled={!exportableEvents.length}><Download size={14} /> Export Excel</Button>
+            <Button variant="secondary" onClick={() => onExportRows?.('events', exportableEvents, 'csv')} disabled={!exportableEvents.length}><Download size={14} /> Export CSV</Button>
           </>
         }
       />
+
+      {quickCopyOpen && (
+        <Card className="overflow-hidden border-brand/20">
+          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+            <span className="text-xs font-bold uppercase tracking-widest text-brand">Quick Copy — Teachers, Students & Demos</span>
+            <Button size="sm" variant="secondary" onClick={() => setQuickCopyOpen(false)}>
+              <X size={13} /> Close
+            </Button>
+          </div>
+          <div className="max-h-[70vh] overflow-y-auto p-4">
+            <QuickCopyHubPage data={data} onNotify={onNotify} askPrompt={askPrompt} embedded />
+          </div>
+        </Card>
+      )}
 
       {/* KPI Row */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -656,17 +731,45 @@ export function EventsPage({
             <span className="inline-flex items-center gap-2 text-brand">
               <CalendarRange size={16} />
               <span>
-                Today&apos;s Events — {prettyDate(today)} ({todayActivity.total})
+                Events — {prettyDate(selectedDay)} ({selectedDayItems.length})
               </span>
             </span>
           }
           action={
             <>
-              <span className="text-xs font-medium text-brand-2">
-                Today&apos;s Demos ({todayActivity.demos.length}) · Regular Classes ({todayActivity.classes.length})
-                {todayActivity.events.length > 0 ? ` · Academy Events (${todayActivity.events.length})` : ''}
-              </span>
-              {todayActivity.items.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 rounded-lg border border-line bg-white px-1 py-1">
+                  <button type="button" onClick={() => shiftSelectedDay(-1)} className="grid size-7 place-items-center rounded-md text-muted hover:bg-pale" aria-label="Previous day">
+                    <ChevronLeft size={14} />
+                  </button>
+                  <input
+                    type="date"
+                    value={selectedDay}
+                    onChange={(e) => {
+                      const next = e.target.value || today;
+                      setSelectedDay(next);
+                      setAnchorDate(next);
+                    }}
+                    aria-label="Choose event date"
+                    className="max-w-36 border-0 bg-transparent px-1 text-xs font-medium text-ink outline-0"
+                  />
+                  <button type="button" onClick={() => shiftSelectedDay(1)} className="grid size-7 place-items-center rounded-md text-muted hover:bg-pale" aria-label="Next day">
+                    <ChevronRight size={14} />
+                  </button>
+                  {selectedDay !== today && (
+                    <button type="button" onClick={() => { setSelectedDay(today); setAnchorDate(today); }} className="rounded-md bg-pale px-2 py-1 text-[11px] font-semibold text-brand">
+                      Today
+                    </button>
+                  )}
+                </div>
+                <span className="text-xs font-medium text-brand-2">
+                  {selectedDayActivity.demos.length} demos · {selectedDayActivity.classes.length} classes · {selectedDayActivity.events.length} events
+                </span>
+                <Button size="sm" variant="secondary" onClick={copyDayDetails} disabled={!selectedDayItems.length}>
+                  <Copy size={13} /> Copy Day
+                </Button>
+              </div>
+              {selectedDayItems.length > 1 && (
                 <SortControl
                   compact
                   options={TODAY_EVENT_SORTS}
@@ -677,11 +780,11 @@ export function EventsPage({
             </>
           }
         />
-        {todayActivity.items.length === 0 ? (
+        {selectedDayItems.length === 0 ? (
           <EmptyState
             icon={CalendarRange}
-            title="No classes, demos, or events scheduled for today"
-            sub="Add an academy event, demo, or weekly class to see it here."
+            title={`No visible classes or events for ${prettyDate(selectedDay)}`}
+            sub="Choose another date above to view past or future classes, demos, and events."
             action={
               canEvents ? (
               <Button
@@ -691,7 +794,7 @@ export function EventsPage({
                   setModal({
                     type: 'record',
                     table: 'events',
-                    record: { date: today, time: '17:00', end: '17:30', status: 'Scheduled', category: 'Academy Event' },
+                    record: { date: selectedDay, time: '17:00', end: '17:30', status: 'Scheduled', category: 'Academy Event' },
                   })
                 }
               >
@@ -702,7 +805,7 @@ export function EventsPage({
           />
         ) : (
           <div className="divide-y divide-line">
-            {sortedTodayItems.map((it) => (
+            {sortedSelectedDayItems.map((it) => (
               <div
                 key={it.uid}
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"
@@ -727,7 +830,7 @@ export function EventsPage({
                   <Button
                     size="sm"
                     variant="soft"
-                    onClick={() => go('Attendance', { date: today })}
+                    onClick={() => go('Attendance', { date: selectedDay })}
                   >
                     View Session
                   </Button>
@@ -744,14 +847,16 @@ export function EventsPage({
                     size="sm"
                     variant="soft"
                     onClick={() => {
-                      setAnchorDate(today);
-                      setSelectedDay(today);
+                      setAnchorDate(selectedDay);
                       setActiveItem(it);
                     }}
                   >
                     View Details
                   </Button>
                 )}
+                <Button size="sm" variant="secondary" onClick={() => copyCalendarItem(it)}>
+                  <Copy size={13} /> Copy Details
+                </Button>
               </div>
             ))}
           </div>
@@ -778,8 +883,7 @@ export function EventsPage({
                 ))}
               </div>
 
-              {view !== 'Agenda' && (
-                <div className="flex items-center gap-1 rounded-lg border border-line bg-pale px-1.5 py-1">
+              <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-pale px-1.5 py-1">
                   <button
                     type="button"
                     onClick={() => shiftNav(-1)}
@@ -791,7 +895,9 @@ export function EventsPage({
                   <span className="px-2 font-display text-xs font-bold text-ink">
                     {view === 'Month'
                       ? monthInfo.monthLabel
-                      : `${prettyDate(weekInfo.startDate)} – ${prettyDate(weekInfo.endDate)}`}
+                      : view === 'Week'
+                        ? `${prettyDate(weekInfo.startDate)} – ${prettyDate(weekInfo.endDate)}`
+                        : `${prettyDate(queryRange.startDate)} – ${prettyDate(queryRange.endDate)}`}
                   </span>
                   <button
                     type="button"
@@ -811,12 +917,11 @@ export function EventsPage({
                   >
                     Today
                   </button>
-                </div>
-              )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5">
+              <div className="order-last ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
                 <Search size={14} className="text-muted" />
                 <input
                   value={search}
@@ -853,6 +958,11 @@ export function EventsPage({
                 sort={calendarSort}
                 onChange={setCalendarSort}
               />
+              {hasCalendarFilters && (
+                <Button size="sm" variant="secondary" onClick={clearCalendarFilters}>
+                  <X size={13} /> Clear filters
+                </Button>
+              )}
             </div>
           </div>
 
@@ -1036,6 +1146,9 @@ export function EventsPage({
                     ))}
                   </div>
                 )}
+                <Button size="sm" variant="ghost" onClick={() => copyCalendarItem(it)}>
+                  <Copy size={13} /> Copy
+                </Button>
               </div>
             </div>
           </div>

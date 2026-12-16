@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Video,
+  X,
 } from 'lucide-react';
 import { normalize, prettyDate, todayISO } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
@@ -62,6 +63,14 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
       PAYOUT_SORTS
     );
   }, [report.rows, statusFilter, query, sort]);
+
+  const hasPayoutFilters = Boolean(periodMode !== 'month' || month !== currentMonth || statusFilter !== 'All' || query.trim());
+  const clearPayoutFilters = () => {
+    setPeriodMode('month');
+    setMonth(currentMonth);
+    setStatusFilter('All');
+    setQuery('');
+  };
 
   const handleHeaderSort = (key, defaultDir = 'asc') =>
     setSort((prev) => toggleSortState(prev, key, defaultDir));
@@ -254,15 +263,14 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
         eyebrow="PAYOUTS & PUNCTUALITY"
         title="Teacher Payouts"
         sub="Pay is based strictly on conducted regular & coverup classes. Demos are tracked as unpaid, and teacher attendance tracks punctuality."
+        primaryAction={
+          <>
+            <Button variant="soft" onClick={() => askPrompt(`Summarize teacher payouts, conducted classes, unpaid demos, and punctuality for ${activeMonth || 'all time'}.`)}><Sparkles size={14} /> Ask Assistant</Button>
+            <Button variant="primary" onClick={() => onExportReport(filteredRows, periodLabel)} disabled={filteredRows.length === 0}><ArrowDownToLine size={14} /> Export Payout Sheet</Button>
+          </>
+        }
         action={
           <>
-            <Button
-              variant="secondary"
-              onClick={() => onExportReport(filteredRows, periodLabel)}
-              disabled={filteredRows.length === 0}
-            >
-              <ArrowDownToLine size={14} /> Export Payout Sheet
-            </Button>
             <Button
               variant="secondary"
               disabled={filteredRows.length === 0}
@@ -273,18 +281,6 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               title="Print payout slip (first filtered teacher; select one teacher to print theirs)"
             >
               <Printer size={14} /> Print Slip
-            </Button>
-            <Button
-              variant="soft"
-              onClick={() =>
-                askPrompt(
-                  `Summarize teacher payouts, conducted classes, unpaid demos, and punctuality for ${
-                    activeMonth || 'all time'
-                  }.`
-                )
-              }
-            >
-              <Sparkles size={14} /> Ask Assistant
             </Button>
           </>
         }
@@ -384,7 +380,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-8 items-center gap-2 rounded-lg border border-line bg-pale px-2.5">
+            <div className="order-last ml-auto flex h-8 items-center gap-2 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
               <Search size={13} className="text-muted" />
               <input
                 value={query}
@@ -394,6 +390,11 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               />
             </div>
             <SortControl options={PAYOUT_SORTS} sort={sort} onChange={setSort} />
+            {hasPayoutFilters && (
+              <Button size="sm" variant="secondary" onClick={clearPayoutFilters}>
+                <X size={13} /> Clear filters
+              </Button>
+            )}
           </div>
         </div>
 
@@ -405,7 +406,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
           />
         ) : (
           <>
-            {/* Phone / tablet cards (below lg) */}
+            {/* Keep payout details in cards until all report columns fit comfortably. */}
             <div className="divide-y divide-line xl:hidden">
               {filteredRows.map((row) => {
                 const isOpen = expandedId === row.id;
@@ -464,7 +465,7 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               })}
             </div>
 
-            {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+            {/* Wide desktop table — explicit column widths keep every report field visible. */}
             <div className="hidden overflow-hidden xl:block">
               <table className="w-full table-fixed border-collapse text-left text-xs">
                 <colgroup>

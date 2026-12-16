@@ -876,20 +876,18 @@ export function CoursesPage({
         eyebrow="ACADEMY OFFERINGS"
         title="Courses"
         sub={`Manage all ${catalog.totalCount} courses across ${catalog.categories.length} programs, track live enrollments & demos, and build ready-to-send WhatsApp messages.`}
+        primaryAction={
+          <>
+            {askPrompt && <Button variant="soft" onClick={() => askPrompt('Summarize our current courses, highlight which courses have the most enrolled students and active demos, and help me recommend courses to new parents.')}><Sparkles size={14} /> Ask SYB Agent</Button>}
+            {selected.size > 0 ? (
+              <Button variant="primary" onClick={() => setShareOpen(true)}><MessageSquareText size={14} /> Share Message ({selected.size})</Button>
+            ) : canCourses && onSaveCourse ? (
+              <Button variant="primary" onClick={() => setEditorModal({ course: null })}><Plus size={14} /> Add Course</Button>
+            ) : null}
+          </>
+        }
         action={
           <>
-            {askPrompt && (
-              <Button
-                variant="soft"
-                onClick={() =>
-                  askPrompt(
-                    'Summarize our current courses, highlight which courses have the most enrolled students and active demos, and help me recommend courses to new parents.'
-                  )
-                }
-              >
-                <Sparkles size={14} /> Ask SYB Agent
-              </Button>
-            )}
             <Button
               variant="secondary"
               onClick={() =>
@@ -899,17 +897,8 @@ export function CoursesPage({
               {copiedKey === 'all' ? <Check size={14} /> : <Copy size={14} />}
               {copiedKey === 'all' ? 'Copied!' : 'Copy Full List'}
             </Button>
-            {selected.size > 0 && (
-              <Button variant="primary" onClick={() => setShareOpen(true)}>
-                <MessageSquareText size={14} />
-                Share Message ({selected.size})
-              </Button>
-            )}
-            {canCourses && onSaveCourse && (
-              <Button
-                variant={selected.size > 0 ? 'secondary' : 'primary'}
-                onClick={() => setEditorModal({ course: null })}
-              >
+            {selected.size > 0 && canCourses && onSaveCourse && (
+              <Button variant="secondary" onClick={() => setEditorModal({ course: null })}>
                 <Plus size={14} /> Add Course
               </Button>
             )}

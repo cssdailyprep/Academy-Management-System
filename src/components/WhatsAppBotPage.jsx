@@ -17,9 +17,11 @@ import {
   ShieldCheck,
   Wifi,
   WifiOff,
+  Download,
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, PageHeader } from './ui.jsx';
 import { usePermissions } from '../lib/permissions.js';
+import { downloadCsv } from '../lib/csvExport.js';
 
 const API_BASE = (import.meta.env.VITE_WHATSAPP_BOT_API || '/api/whatsapp').replace(/\/+$/, '');
 
@@ -209,7 +211,7 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
     }
     setBusy(`booking-${booking.id}`);
     try {
-      onCreateDemo({
+      const saved = await onCreateDemo({
         name: booking.name || '',
         date: booking.date || '',
         time: booking.time || '',
@@ -226,7 +228,10 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
         source: 'WhatsApp Bot',
         notes: [booking.notes || '', booking.timezone ? `Timezone: ${booking.timezone}` : '', 'Booked on WhatsApp'].filter(Boolean).join(' | '),
       });
-      await fetch(api(`/api/pending-bookings/${encodeURIComponent(booking.id)}`), { method: 'POST' }).catch(() => {});
+      if (saved === false) throw new Error('The demo could not be saved. The booking is still waiting here.');
+      const ackRes = await fetch(api(`/api/pending-bookings/${encodeURIComponent(booking.id)}`), { method: 'POST' });
+      const ack = await ackRes.json().catch(() => ({}));
+      if (!ackRes.ok || ack.ok === false) throw new Error('The demo was saved, but the WhatsApp booking could not be marked as handled. Refresh and check Demos before trying again.');
       onNotify?.(`Demo added for ${booking.name || 'the student'}.`);
       await load(true);
     } catch (e) {
@@ -268,6 +273,21 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
   }, [recent, data?.recentMessages]);
   const autoReplyEnabled = data?.autoReplyEnabled !== false;
   const logs = useMemo(() => (data?.logs || []).slice().reverse().slice(0, 30), [data?.logs]);
+  const exportBookings = () => {
+    const exported = downloadCsv(`SYB-whatsapp-demo-bookings-${new Date().toISOString().slice(0, 10)}.csv`, bookings.map((b) => ({
+      Name: b.name, Phone: b.whatsapp || b.contact, Course: b.course, Age: b.age, Country: b.country,
+      PreferredTeacher: b.teacherPreference, RequestedDate: b.date, RequestedTime: b.time,
+      Timezone: b.timezone, Plan: b.plan, Notes: b.notes, BookingId: b.id,
+    })));
+    onNotify?.(exported ? `Exported ${bookings.length} WhatsApp bookings.` : 'There are no bookings to export.');
+  };
+  const exportRecent = () => {
+    const exported = downloadCsv(`SYB-whatsapp-recent-messages-${new Date().toISOString().slice(0, 10)}.csv`, recentMessages.map((m) => ({
+      Direction: m.direction === 'out' ? 'Sent' : 'Received', Contact: chatTitle(m), Phone: m.chatNumber || '',
+      DateTime: fmtTs(m.ts), Type: m.type || '', Message: m.text || '',
+    })));
+    onNotify?.(exported ? `Exported ${recentMessages.length} recent messages.` : 'There are no messages to export.');
+  };
 
   return (
     <div className="space-y-5">
@@ -275,7 +295,7 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
         eyebrow="WHATSAPP BOT"
         title="WhatsApp Bot"
         sub="Connect SYB Hedayat WhatsApp, see live messages, and manage the bot service."
-        action={
+        primaryAction={
           <div className="flex items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${tone.cls}`}>
               <span className={`size-1.5 rounded-full ${connected ? 'bg-brand' : data?.status === 'qr' ? 'bg-gold' : 'bg-muted'}`} />
@@ -439,32 +459,38 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
             </div>
           </Card>
 
-          {bookings.length > 0 && (
-            <Card>
+          <Card>
               <CardHeader
                 title="New demo bookings from WhatsApp"
-                sub="Booked through WhatsApp chat. Add each one to Demos here."
-                action={<Badge status="Pending">{bookings.length} waiting</Badge>}
+                sub="Review every booking detail, then add it to Demos when ready."
+                action={<div className="flex flex-wrap items-center gap-2"><Badge status={bookings.length ? 'Pending' : 'Active'}>{bookings.length} waiting</Badge><Button variant="secondary" size="sm" onClick={exportBookings} disabled={!bookings.length}><Download size={13} /> Export CSV</Button></div>}
               />
-              <div className="space-y-2 p-4 sm:p-5">
+              {bookings.length === 0 ? <div className="p-4"><EmptyState icon={CalendarPlus} title="No pending demo bookings" sub="New bookings collected by WhatsApp will appear here with their contact and schedule details." /></div> : (
+              <div className="grid gap-2 p-4 sm:p-5">
                 {bookings.map((b) => (
-                  <div key={b.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-pale/40 px-3.5 py-3">
-                    <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-mint text-brand"><CalendarPlus size={18} /></div>
-                    <div className="min-w-0 flex-1">
-                      <b className="block break-words text-xs font-semibold text-ink">{b.name || 'New demo'}{b.course ? ` - ${b.course}` : ''}</b>
-                      <span className="block text-[11px] text-muted">
-                        {b.date || 'Date to confirm'}{b.time ? ` at ${b.time} PKT` : ''}{b.whatsapp || b.contact ? ` - ${formatPhone(b.whatsapp || b.contact)}` : ''}
-                      </span>
+                  <div key={b.id} className="grid gap-3 rounded-xl border border-line bg-pale/40 p-3.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2"><b className="break-words text-sm font-semibold text-ink">{b.name || 'New demo'}</b><Badge status="Pending">Needs review</Badge></div>
+                      <div className="mt-2 grid gap-x-4 gap-y-1 text-[11px] text-muted sm:grid-cols-2 xl:grid-cols-3">
+                        <span><b className="text-ink">Phone:</b> {formatPhone(b.whatsapp || b.contact) || 'Not provided'}</span>
+                        <span><b className="text-ink">Course:</b> {b.course || 'Not selected'}</span>
+                        <span><b className="text-ink">Age:</b> {b.age || 'Not provided'}</span>
+                        <span><b className="text-ink">Requested:</b> {[b.date, b.time && `${b.time}${b.timezone ? ` (${b.timezone})` : ' PKT'}`].filter(Boolean).join(' · ') || 'To confirm'}</span>
+                        <span><b className="text-ink">Teacher:</b> {b.teacherPreference || 'No preference'}</span>
+                        <span><b className="text-ink">Plan:</b> {b.plan || 'Not provided'}</span>
+                        {b.country && <span><b className="text-ink">Country:</b> {b.country}</span>}
+                        {b.notes && <span className="break-words sm:col-span-2"><b className="text-ink">Notes:</b> {b.notes}</span>}
+                      </div>
                     </div>
-                    <Button variant="primary" size="sm" onClick={() => handleAddBookingToDemos(b)} disabled={busy === `booking-${b.id}`}>
+                    <Button variant="primary" size="sm" onClick={() => handleAddBookingToDemos(b)} disabled={!canControl || busy === `booking-${b.id}`}>
                       {busy === `booking-${b.id}` ? <LoaderCircle size={14} className="animate-spin" /> : <CalendarPlus size={14} />}
                       Add to Demos
                     </Button>
                   </div>
                 ))}
               </div>
-            </Card>
-          )}
+              )}
+          </Card>
 
           <Card>
             <CardHeader
@@ -506,7 +532,7 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="min-w-0">
-          <CardHeader title="Recent Messages" sub="Latest incoming and outgoing WhatsApp messages." action={<Badge status="Active">{recentMessages.length}</Badge>} />
+          <CardHeader title="Recent Messages" sub="Latest incoming and outgoing WhatsApp messages." action={<div className="flex flex-wrap items-center gap-2"><Badge status="Active">{recentMessages.length}</Badge><Button variant="secondary" size="sm" onClick={exportRecent} disabled={!recentMessages.length}><Download size={13} /> Export CSV</Button></div>} />
           <div className="max-h-[420px] overflow-y-auto p-3 sm:p-4">
             {recentMessages.length === 0 ? (
               <EmptyState icon={MessageCircle} title="No messages yet" sub="New WhatsApp messages will appear here." />

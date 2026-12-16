@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { buildQuickCopyText } from '../lib/quickCopyHub.js';
+import { copyTextToClipboard as copyTextToClipboardShared } from '../lib/shareMessages.js';
+import { buildAttendanceDetailsMessage, buildRecordDetailsMessage } from '../lib/shareMessages.js';
 import {
   ArrowDownToLine,
   CalendarDays,
@@ -150,7 +153,7 @@ function saveRecordsViewState(table, state) {
   }
 }
 
-async function copyTextToClipboard(text) {
+async function copyTextToClipboardLocal(text) {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -481,6 +484,28 @@ export function RecordsPage({
     [table]
   );
 
+  // Counts per status filter for better filter UX
+  const filterCounts = useMemo(() => {
+    const counts = {};
+    const allRows = Array.isArray(rows) ? rows : [];
+    for (const f of filters) {
+      if (f === 'All') { counts[f] = allRows.length; continue; }
+      counts[f] = allRows.filter((r) => {
+        if (table === 'intake') {
+          if (f === 'Needs Attention') return Boolean(r.needsAttention);
+          return String(r.rosterStatus || '').toLowerCase() === f.toLowerCase();
+        }
+        if (table === 'demos') {
+          const cat = r?.viewCategory || (r?.status === 'Cancelled' ? 'Cancelled' : r?.enrollment === 'Enrolled' ? 'Enrolled' : r?.status === 'Scheduled' ? 'Pending' : 'Past');
+          return String(cat).toLowerCase() === f.toLowerCase();
+        }
+        const st = String(r.status || r.outcome || r.studentMark || '').toLowerCase();
+        return st === f.toLowerCase() || st.includes(f.toLowerCase());
+      }).length;
+    }
+    return counts;
+  }, [rows, filters, table]);
+
   const secondaryOptions = useMemo(() => {
     if (table === 'students' || table === 'intake') {
       return ['All', 'Paid', 'Pending', 'Due', 'Free'];
@@ -593,6 +618,7 @@ export function RecordsPage({
   };
 
   const selectedRow = selected ? rows.find((r) => r.id === selected.id) : null;
+  const selectedVisibleIndex = selectedRow ? visible.findIndex((r) => r.id === selectedRow.id) : -1;
 
   const allOnPageSelected =
     pagedRows.length > 0 && pagedRows.every((r) => selectedIds.includes(r.id));
@@ -627,6 +653,41 @@ export function RecordsPage({
     setSort((prev) => toggleSortState(prev, key, defaultDir));
   };
 
+  const [copiedRowId, setCopiedRowId] = useState('');
+  const getRowCopyText = (row) => {
+    if (table === 'teachers') return buildQuickCopyText(data, row.name, 'full', todayISO(), can ? can('students') : canEdit);
+    if (table === 'sessions') {
+      const studentName = row.name || (data?.students || []).find((student) => student.id === row.student)?.name || row.student;
+      return buildAttendanceDetailsMessage(row, studentName);
+    }
+    const protectedFields = ['course', 'plan', 'days', 'payment', 'paymentAmount', 'paymentDate', 'fee'];
+    const includeFields = Object.keys(row || {}).filter((key) => {
+      if (table === 'teachers') return true;
+      if (['course'].includes(key)) return can ? can('students') : canEdit;
+      if (['plan', 'days', 'payment', 'paymentAmount', 'paymentDate', 'fee'].includes(key)) return can ? can('finance') : canEdit;
+      return !protectedFields.includes(key);
+    });
+    const studentName = (data?.students || []).find((student) => student.id === row.student)?.name;
+    return buildRecordDetailsMessage(row, { title: `${cfg.singular} — ${row.name || row.title || row.person || row.studentName || studentName || row.id || ''}`, includeFields });
+  };
+  const copyRowInfo = async (row) => {
+    const text = getRowCopyText(row);
+    const ok = await copyTextToClipboardShared(text);
+    if (ok) {
+      setCopiedRowId(row.id);
+      onNotify?.('Copied — ready to paste.');
+      setTimeout(()=>setCopiedRowId(''), 1600);
+    } else onNotify?.('Could not copy automatically.');
+  };
+  const copySelectedAsList = async () => {
+    const sel = rows.filter((r) => selectedIds.includes(r.id));
+    if (!sel.length) { onNotify?.('Select at least one row first.'); return; }
+    let txt = '';
+    txt = sel.map((row) => getRowCopyText(row)).join('\n\n');
+    const ok = await copyTextToClipboardShared(txt);
+    onNotify?.(ok ? `Copied ${sel.length} ${cfg.title.toLowerCase()} — ready to paste.` : 'Could not copy automatically.');
+  };
+
   const copyCurrentDemoLink = async () => {
     const url = buildDemoShareLink({
       origin: window.location.origin,
@@ -635,7 +696,7 @@ export function RecordsPage({
       dateFilter: activeDemoDateFilter,
       query,
     });
-    const ok = await copyTextToClipboard(url);
+    const ok = await copyTextToClipboardShared(url);
     setCopiedLink(ok);
     if (ok) {
       onNotify?.('Demo link copied — it opens with the same filters and works without sign-in (view only).');
@@ -895,32 +956,14 @@ export function RecordsPage({
                 ? 'Manage enrolled students, class days, timings, teachers, and monthly fees.'
                 : `Manage ${cfg.title.toLowerCase()} across the academy.`
         }
+        primaryAction={
+          <>
+            {!readOnly && <Button variant="soft" onClick={() => askPrompt(`Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`)}><Sparkles size={14} /> Ask Assistant</Button>}
+            {canModifyTable && <Button variant="primary" onClick={() => setModal(table === 'users' ? { type: 'invite' } : { type: 'record', table })}><Plus size={15} /> {table === 'users' ? 'Invite user' : table === 'demos' ? 'Book Demo' : `Add ${cfg.singular}`}</Button>}
+          </>
+        }
         action={
           <>
-            {!readOnly && (
-              <Button
-                variant="soft"
-                onClick={() =>
-                  askPrompt(
-                    `Review ${cfg.title.toLowerCase()} and highlight pending admin tasks such as fees due, follow-ups, or missing timings.`
-                  )
-                }
-              >
-                <Sparkles size={14} /> Ask Assistant
-              </Button>
-            )}
-            {table !== 'users' && !readOnly && (
-              <>
-                <Button variant="secondary" onClick={() => exportTable(table)}>
-                  <ArrowDownToLine size={14} /> Export
-                </Button>
-                {canManageBackups && (
-                  <Button variant="secondary" onClick={() => fileRef.current?.click()}>
-                    <FileUp size={14} /> Import
-                  </Button>
-                )}
-              </>
-            )}
             {table === 'demos' && (
               <Button
                 variant="secondary"
@@ -929,21 +972,6 @@ export function RecordsPage({
               >
                 {copiedLink ? <Check size={14} /> : <Link2 size={14} />}
                 {copiedLink ? 'Link copied' : 'Copy Demo Link'}
-              </Button>
-            )}
-            {canModifyTable && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  setModal(table === 'users' ? { type: 'invite' } : { type: 'record', table })
-                }
-              >
-                <Plus size={15} />{' '}
-                {table === 'users'
-                  ? 'Invite user'
-                  : table === 'demos'
-                    ? 'Book Demo'
-                    : `Add ${cfg.singular}`}
               </Button>
             )}
           </>
@@ -1114,15 +1142,13 @@ export function RecordsPage({
                     }`}
                   >
                     <span className="break-words">{f}</span>
-                    {f === 'All' && (
-                      <span
-                        className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${
-                          filter === 'All' ? 'bg-brand text-white' : 'bg-pale text-muted'
-                        }`}
-                      >
-                        {table === 'students' ? rows.filter((r) => r.status !== 'Follow-up').length : rows.length}
-                      </span>
-                    )}
+                    <span
+                      className={`rounded-full px-1.5 py-px text-[10px] font-bold leading-tight ${
+                        filter === f ? 'bg-brand text-white' : 'bg-pale text-muted'
+                      }`}
+                    >
+                      {filterCounts[f] ?? 0}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -1182,7 +1208,7 @@ export function RecordsPage({
                 </>
               )}
 
-              <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center gap-1.5 max-sm:ml-0 max-sm:w-full">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 max-sm:flex-none max-sm:w-full">
                 {table !== 'zoom' && secondaryOptions.length > 0 && (
                   <select
                     value={secondaryFilter}
@@ -1223,7 +1249,20 @@ export function RecordsPage({
 
                 <SortControl options={sortCfg.options} sort={sort} onChange={setSort} className="min-w-0 shrink" />
 
-                <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 focus-within:border-brand-2 sm:flex-none lg:w-32 lg:flex-none">
+                {table !== 'users' && !readOnly && (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={() => exportTable(table)}>
+                      <ArrowDownToLine size={13} /> Export
+                    </Button>
+                    {canManageBackups && (
+                      <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+                        <FileUp size={13} /> Import
+                      </Button>
+                    )}
+                  </>
+                )}
+
+                <div className="ml-auto flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 focus-within:border-brand-2 max-sm:ml-0 max-sm:w-full sm:flex-none lg:w-32 lg:flex-none">
                   <Search size={14} className="shrink-0 text-muted" />
                   <input
                     value={query}
@@ -1414,6 +1453,11 @@ export function RecordsPage({
                   >
                     Print / PDF
                   </Button>
+                  {['students','demos','teachers'].includes(table) && (
+                    <Button size="sm" variant="secondary" onClick={copySelectedAsList}>
+                      <Copy size={13} /> Copy selected ({selectedIds.length})
+                    </Button>
+                  )}
                 </span>
                 {onSendWhatsApp && (can ? can('messaging') : canEdit) && ['students', 'demos', 'leads', 'intake', 'teachers'].includes(table) && (
                   <Button
@@ -1485,7 +1529,7 @@ export function RecordsPage({
             />
           ) : (
             <>
-              {/* Phone / tablet cards (below xl) — every field visible, no cut table */}
+              {/* Use full record cards until the content area can fit the table comfortably. */}
               <div className="divide-y divide-line xl:hidden">
                 {pagedRows.map((row) => {
                   const name = row.name || row.person || row.id;
@@ -1540,7 +1584,7 @@ export function RecordsPage({
                           {row.status || row.studentMark || 'Active'}
                         </Badge>
                       </div>
-                      <div className="space-y-1.5 rounded-lg bg-pale/70 px-3 py-2 text-xs text-muted">
+                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg bg-pale/70 px-3 py-2 text-xs text-muted sm:grid-cols-3 lg:grid-cols-4">
                         {row.course ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Course: </span>{row.course}</div> : null}
                         {(row.teacher || row.backup1) ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Teacher: </span>{row.teacher || row.backup1}</div> : null}
                         {table === 'teachers' && row.subjects ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Subjects: </span>{row.subjects}</div> : null}
@@ -1600,13 +1644,18 @@ export function RecordsPage({
                         {table === 'zoom' && row.type ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Type: </span>{row.type}</div> : null}
                         {table === 'users' && row.role ? <div className="min-w-0 break-words"><span className="font-semibold text-ink/70">Role: </span>{row.role}</div> : null}
                         {row.needsAttention ? <div className="min-w-0 break-words font-medium text-gold">{row.needsAttention}</div> : null}
+                        <div className="pt-1">
+                          <Button size="sm" variant="secondary" onClick={(e)=>{e.stopPropagation(); copyRowInfo(row);}}>
+                            {copiedRowId===row.id ? <><Check size={12}/> Copied</> : <><Copy size={12}/> Copy details</>}
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Desktop table (xl+) — fixed layout with explicit column
+              {/* Wide desktop table — fixed layout with explicit column
                   widths, cells wrap; nothing scrolls sideways or is cut */}
               <div className="hidden overflow-hidden xl:block">
                 <table className="w-full table-fixed border-collapse text-left text-xs">
@@ -1764,6 +1813,15 @@ export function RecordsPage({
                                   <Wallet size={13} />
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                title="Copy full details — ready to paste"
+                                aria-label={`Copy full details for ${name}`}
+                                onClick={() => copyRowInfo(row)}
+                                className={`grid size-7 place-items-center rounded-lg border transition ${copiedRowId===row.id ? 'border-brand bg-mint text-brand' : 'border-line bg-white text-muted hover:border-brand/30 hover:text-brand'}`}
+                              >
+                                {copiedRowId===row.id ? <Check size={12}/> : <Copy size={12}/>}
+                              </button>
                               {whatsappHref(row.whatsapp || row.contact) && (
                                 <a
                                   href={whatsappHref(row.whatsapp || row.contact)}
@@ -1906,6 +1964,12 @@ export function RecordsPage({
             onOpenStudentCalendar={onOpenStudentCalendar}
             askPrompt={askPrompt}
             onClose={() => setSelected(null)}
+            onCopyRecord={() => copyRowInfo(selectedRow)}
+            recordPosition={selectedVisibleIndex >= 0 ? { index: selectedVisibleIndex, total: visible.length } : null}
+            onNavigateRecord={(direction) => {
+              const next = visible[selectedVisibleIndex + direction];
+              if (next) setSelected(next);
+            }}
           />
         )}
       </div>

@@ -1176,6 +1176,7 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
   const [sheet, setSheet] = useState(sheets[0] || '');
   const [table, setTable] = useState(modal.table || 'students');
   const [mode, setMode] = useState('append');
+  const [error, setError] = useState('');
 
   const handleImport = () => {
     const rows = modal.parsed[sheet] || [];
@@ -1200,27 +1201,39 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
                   ? val.toISOString().slice(0, 10)
                   : val.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
             }
-            out[key] = val == null ? '' : String(val);
+            out[key] = key === 'allDay'
+              ? val === true || /^(true|yes|1)$/i.test(String(val))
+              : val == null ? '' : String(val);
           }
         }
-        out.id =
-          out.id ||
-          genId(table === 'students' ? 'P' : table === 'demos' ? 'D' : table === 'leads' ? 'L' : 'I');
+        const prefix = { students: 'P', demos: 'D', leads: 'L', teachers: 'T', events: 'E', tasks: 'TK', sessions: 'S', slots: 'SL', zoom: 'Z' }[table] || 'I';
+        out.id = out.id || genId(prefix);
         return out;
       })
       .filter((x) => Object.keys(x).length > 1);
 
+    const requiredKeys = fields.filter((field) => field[3]).map((field) => field[0]);
+    const validRows = converted.filter((row) => requiredKeys.every((key) => String(row[key] ?? '').trim()));
+    const skipped = converted.length - validRows.length;
+    if (!validRows.length) {
+      setError(`No usable rows found. Check that ${requiredKeys.join(' and ')} ${requiredKeys.length === 1 ? 'is' : 'are'} included.`);
+      return;
+    }
+    setError('');
+
     let nextRows;
     if (mode === 'replace') {
-      nextRows = converted;
+      nextRows = validRows;
     } else {
       const keyOf = (r) =>
-        table === 'demos'
+        table === 'events'
+          ? `${normalize(r.title)}|${r.date || ''}|${r.time || ''}`
+          : table === 'demos'
           ? `${normalize(r.name)}|${r.date || ''}`
           : table === 'sessions'
             ? `${normalize(r.name)}|${r.date || ''}|${r.time || ''}`
             : normalize(r.name || r.person || r.email);
-      const merged = [...converted];
+      const merged = [...validRows];
       for (const old of existing) {
         const idx = merged.findIndex((x) => keyOf(x) === keyOf(old) && keyOf(x) !== '');
         if (idx >= 0) merged[idx] = { ...old, ...merged[idx], id: old.id };
@@ -1229,7 +1242,7 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
       nextRows = merged;
     }
 
-    onImportDone(table, nextRows, converted.length);
+    onImportDone(table, nextRows, validRows.length, skipped);
   };
 
   return (
@@ -1251,6 +1264,7 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
       }
     >
       <div className="space-y-4">
+        {error && <div role="alert" className="rounded-xl border border-danger/20 bg-danger/5 px-3 py-2 text-xs text-danger">{error}</div>}
         <label className="block text-xs font-semibold text-ink">
           Sheet
           <select
@@ -1289,8 +1303,20 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
                 {(modal.parsed[sheet] || []).length} rows found
               </b>
               <p className="mt-1 text-[11px] text-muted">
-                Matching entries are updated automatically across related sections.
+                Review the sheet and destination before importing. Matching entries update existing records.
               </p>
+              <div className="mt-3 space-y-2">
+                {(modal.parsed[sheet] || []).slice(0, 3).map((row, index) => (
+                  <div key={index} className="rounded-lg border border-line bg-white p-2.5">
+                    <b className="mb-1 block text-[10px] uppercase tracking-wide text-muted">Sample row {index + 1}</b>
+                    <div className="grid gap-x-3 gap-y-1 sm:grid-cols-2">
+                      {Object.entries(row).slice(0, 8).map(([key, value]) => (
+                        <div key={key} className="min-w-0 break-words"><span className="font-semibold text-ink">{key}:</span> <span className="text-muted">{String(value ?? '') || '—'}</span></div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </>
           ) : (
             <span className="text-muted">Select a sheet to preview its rows.</span>
@@ -1316,6 +1342,7 @@ export function ImportModal({ modal, data, onImportDone, onClose }) {
             />
             Replace all {TABLES[table].title.toLowerCase()}
           </label>
+          {mode === 'replace' && <p className="rounded-lg border border-danger/20 bg-danger/5 px-3 py-2 text-[11px] text-danger">This replaces every existing {TABLES[table].title.toLowerCase()} record. Make sure the sheet contains the complete list.</p>}
         </div>
       </div>
     </ModalShell>

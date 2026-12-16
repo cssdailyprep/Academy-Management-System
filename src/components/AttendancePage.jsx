@@ -6,6 +6,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CircleHelp,
   ExternalLink,
   ListChecks,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { normalize, prettyDate, shiftDate, todayISO } from '../lib/constants.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
@@ -31,8 +33,53 @@ import {
 import { Badge, Button, Card, EmptyState, PageHeader, SortControl, SortableTh, TimeTag } from './ui.jsx';
 import { EntityHover } from './EntityHover.jsx';
 import { usePermissions } from '../lib/permissions.js';
+import { buildAttendanceDetailsMessage, copyTextToClipboard } from '../lib/shareMessages.js';
 
 const stateOf = (r) => r.studentMark || r.teacherMark || 'Pending';
+
+// Module-level on purpose: an inline component re-created inside
+// AttendancePage re-mounts on every render, which drops input focus and
+// destroys button state whenever the page re-renders (e.g. while typing
+// in the search box). Stable identity = no remounts.
+function MarkButtons({ row, field, canAttendance, onMark }) {
+  if (!canAttendance) {
+    return (
+      <span className="inline-flex h-8 items-center rounded-lg border border-line bg-pale px-2.5 text-xs font-semibold text-muted">
+        {row[field] || 'Pending'}
+      </span>
+    );
+  }
+  return (
+    <div className="inline-flex gap-1">
+      {['Present', 'Absent', 'Excused'].map((v) => {
+        const active = row[field] === v;
+        const activeCls =
+          v === 'Present'
+            ? 'border-brand/50 bg-mint text-brand'
+            : v === 'Absent'
+              ? 'border-danger/50 bg-danger/10 text-danger'
+              : 'border-gold/50 bg-[#fdf4e4] text-gold';
+        return (
+          <button
+            key={v}
+            type="button"
+            title={v}
+            aria-label={`Mark ${field === 'studentMark' ? 'student' : 'teacher'} ${v}`}
+            aria-pressed={active}
+            onClick={() => onMark(row, field, v)}
+            className={`h-8 w-8 rounded-lg border text-xs font-bold transition ${
+              active
+                ? activeCls
+                : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
+            }`}
+          >
+            {v[0]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const ATTENDANCE_SORTS = {
   Day: [
@@ -95,6 +142,7 @@ export function AttendancePage({
   onOpenQuickView,
   setModal,
   askPrompt,
+  onNotify,
 }) {
   const { canEdit, can } = usePermissions();
   const canAttendance = can ? can('attendance') : canEdit;
@@ -114,6 +162,13 @@ export function AttendancePage({
   const [search, setSearch] = useState(savedAttView.search || '');
   const [teacherFilter, setTeacherFilter] = useState(savedAttView.teacherFilter || 'All');
   const [confirmMarkAll, setConfirmMarkAll] = useState(false);
+  const [copiedSessionId, setCopiedSessionId] = useState('');
+  const copyAttendanceDetails = async (row) => {
+    const copied = await copyTextToClipboard(buildAttendanceDetailsMessage(row, sessionStudentName(row)));
+    setCopiedSessionId(copied ? row.id : '');
+    onNotify?.(copied ? 'Attendance details copied — ready to paste.' : 'Could not copy attendance details. Please try again.');
+    window.setTimeout(() => setCopiedSessionId(''), 1600);
+  };
   React.useEffect(() => {
     try {
       localStorage.setItem('syb_attendance_view', JSON.stringify({ date, view, search, teacherFilter }));
@@ -306,44 +361,10 @@ export function AttendancePage({
     [data, search, teacherFilter, sortsByView.Teachers]
   );
 
-  const MarkButtons = ({ row, field }) => {
-    if (!canAttendance) {
-      return (
-        <span className="inline-flex h-8 items-center rounded-lg border border-line bg-pale px-2.5 text-xs font-semibold text-muted">
-          {row[field] || 'Pending'}
-        </span>
-      );
-    }
-    return (
-    <div className="inline-flex gap-1">
-      {['Present', 'Absent', 'Excused'].map((v) => {
-        const active = row[field] === v;
-        const activeCls =
-          v === 'Present'
-            ? 'border-brand/50 bg-mint text-brand'
-            : v === 'Absent'
-              ? 'border-danger/50 bg-danger/10 text-danger'
-              : 'border-gold/50 bg-[#fdf4e4] text-gold';
-        return (
-          <button
-            key={v}
-            type="button"
-            title={v}
-            aria-label={`Mark ${field === 'studentMark' ? 'student' : 'teacher'} ${v}`}
-            aria-pressed={active}
-            onClick={() => onMark(row, field, v)}
-            className={`h-8 w-8 rounded-lg border text-xs font-bold transition ${
-              active
-                ? activeCls
-                : 'border-line bg-white text-muted hover:border-brand/30 hover:text-ink'
-            }`}
-          >
-            {v[0]}
-          </button>
-        );
-      })}
-    </div>
-    );
+  const hasAttendanceFilters = Boolean(search.trim() || teacherFilter !== 'All');
+  const clearAttendanceFilters = () => {
+    setSearch('');
+    setTeacherFilter('All');
   };
 
   return (
@@ -352,24 +373,14 @@ export function AttendancePage({
         eyebrow="DAILY WORK"
         title="Attendance"
         sub="Mark student and teacher attendance, clear unmarked past classes, and track attendance rates."
-        action={
+        primaryAction={
           <>
-            <Button
-              variant="soft"
-              onClick={() => askPrompt("Summarize today's attendance and unmarked classes")}
-            >
+            <Button variant="soft" onClick={() => askPrompt("Summarize today's attendance and unmarked classes")}>
               <Sparkles size={14} /> Attendance Summary
             </Button>
-            {canAttendance && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  setModal({ type: 'record', table: 'sessions', record: { date, type: 'Class', status: 'Pending' } })
-                }
-              >
-                <Plus size={15} /> Add Class
-              </Button>
-            )}
+            {canAttendance && <Button variant="primary" onClick={() => setModal({ type: 'record', table: 'sessions', record: { date, type: 'Class', status: 'Pending' } })}>
+              <Plus size={15} /> Add Class
+            </Button>}
           </>
         }
       />
@@ -443,7 +454,7 @@ export function AttendancePage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5">
+            <div className="order-last ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
               <Search size={14} className="text-muted" />
               <input
                 value={search}
@@ -471,6 +482,12 @@ export function AttendancePage({
                 sort={activeSort}
                 onChange={updateActiveSort}
               />
+            )}
+
+            {hasAttendanceFilters && (
+              <Button size="sm" variant="secondary" onClick={clearAttendanceFilters}>
+                <X size={13} /> Clear filters
+              </Button>
             )}
 
             {view === 'Day' && templatesCount > 0 && canAttendance && (
@@ -614,7 +631,7 @@ export function AttendancePage({
               />
             ) : (
               <>
-                {/* Phone / tablet cards (below lg) */}
+                {/* Keep the full attendance controls in cards until the page has room for the table. */}
                 <div className="divide-y divide-line xl:hidden">
                   {dayRows.map((r) => (
                     <div key={r.id} id={`attendance-row-${r.id}`} className="scroll-mt-24 space-y-3 p-4">
@@ -622,7 +639,21 @@ export function AttendancePage({
                         <div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-bold text-ink">
-                              <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                              <EntityHover
+                                kind="student"
+                                name={sessionStudentName(r)}
+                                studentId={r.student}
+                                data={data}
+                                onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}
+                                extraRows={[
+                                  { label: 'Class date', value: prettyDate(r.date) },
+                                  { label: 'Class time', value: r.time },
+                                  { label: 'Student attendance', value: r.studentMark || 'Pending' },
+                                  { label: 'Teacher attendance', value: r.teacherMark || 'Pending' },
+                                  { label: 'Conducted', value: isSessionConducted(r) ? 'Yes' : 'No' },
+                                ]}
+                                copyTextOverride={buildAttendanceDetailsMessage(r, sessionStudentName(r))}
+                              >
                                 {sessionStudentName(r)}
                               </EntityHover>
                             </span>
@@ -660,11 +691,11 @@ export function AttendancePage({
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-semibold text-muted">Student:</span>
-                          <MarkButtons row={r} field="studentMark" />
+                          <MarkButtons row={r} field="studentMark" canAttendance={canAttendance} onMark={onMark} />
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-semibold text-muted">Teacher:</span>
-                          <MarkButtons row={r} field="teacherMark" />
+                          <MarkButtons row={r} field="teacherMark" canAttendance={canAttendance} onMark={onMark} />
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -683,6 +714,9 @@ export function AttendancePage({
                             </button>
                           )}
                         </div>
+                        <Button size="sm" variant="secondary" onClick={() => copyAttendanceDetails(r)}>
+                          <Copy size={12} /> {copiedSessionId === r.id ? 'Copied' : 'Copy details'}
+                        </Button>
                         {isCoverupEligible(r) &&
                           (() => {
                             const existingCover = coverupForMissedRow(r);
@@ -705,26 +739,26 @@ export function AttendancePage({
                   ))}
                 </div>
 
-                {/* Desktop table (lg+) — explicit column widths so nothing is cut */}
+                {/* Wide desktop table — attendance controls need generous columns. */}
                 <div className="hidden overflow-hidden xl:block">
                   <table className="w-full table-fixed border-collapse text-left text-xs">
                     <colgroup>
-                      <col className="w-[10%]" />
-                      <col className="w-[14%]" />
-                      <col className="w-[12%]" />
-                      <col className="w-[10%]" />
-                      <col className="w-[10%]" />
-                      <col className="w-[13%]" />
+                      <col className="w-[9%]" />
+                      <col className="w-[16%]" />
                       <col className="w-[11%]" />
-                      <col className="w-[20%]" />
+                      <col className="w-[13%]" />
+                      <col className="w-[13%]" />
+                      <col className="w-[13%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[15%]" />
                     </colgroup>
                     <thead>
                       <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                         <SortableTh label="Time" sortKey="time" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                         <SortableTh label="Student" sortKey="student" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                         <SortableTh label="Teacher" sortKey="teacher" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
-                        <SortableTh label="Student" sortKey="studentMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
-                        <SortableTh label="Teacher" sortKey="teacherMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Student mark" sortKey="studentMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
+                        <SortableTh label="Teacher mark" sortKey="teacherMark" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                         <th className="px-4 py-3 align-middle">Conducted (Payable)</th>
                         <SortableTh label="Confirmed" sortKey="reviewed" defaultDir="desc" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
                         <SortableTh label="Status" sortKey="status" sort={sortsByView.Day} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
@@ -739,7 +773,21 @@ export function AttendancePage({
                           <td className="max-w-0 px-4 py-3 font-semibold text-ink">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 break-words font-semibold text-ink">
-                                <EntityHover kind="student" name={sessionStudentName(r)} studentId={r.student} data={data} onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}>
+                              <EntityHover
+                                kind="student"
+                                name={sessionStudentName(r)}
+                                studentId={r.student}
+                                data={data}
+                                onOpen={onOpenQuickView || (() => openStudentCalForRow(r))}
+                                extraRows={[
+                                  { label: 'Class date', value: prettyDate(r.date) },
+                                  { label: 'Class time', value: r.time },
+                                  { label: 'Student attendance', value: r.studentMark || 'Pending' },
+                                  { label: 'Teacher attendance', value: r.teacherMark || 'Pending' },
+                                  { label: 'Conducted', value: isSessionConducted(r) ? 'Yes' : 'No' },
+                                ]}
+                                copyTextOverride={buildAttendanceDetailsMessage(r, sessionStudentName(r))}
+                              >
                                   {sessionStudentName(r)}
                                 </EntityHover>
                               </span>
@@ -755,6 +803,9 @@ export function AttendancePage({
                                 </button>
                               )}
                               {r.type === 'Coverup' && <Badge status="Coverup Class">Coverup</Badge>}
+                              <button type="button" onClick={() => copyAttendanceDetails(r)} title="Copy full attendance details" aria-label={`Copy attendance details for ${sessionStudentName(r)}`} className="grid size-7 shrink-0 place-items-center rounded-lg border border-line bg-white text-muted hover:border-brand/30 hover:text-brand">
+                                <Copy size={13} />
+                              </button>
                             </div>
                             {r.type === 'Coverup' && r.makeupForDate && (
                               <div className="mt-0.5 text-[10px] font-normal text-muted">
@@ -774,10 +825,10 @@ export function AttendancePage({
                             </span>
                           </td>
                           <td className="px-4 py-3 align-middle">
-                            <MarkButtons row={r} field="studentMark" />
+                            <MarkButtons row={r} field="studentMark" canAttendance={canAttendance} onMark={onMark} />
                           </td>
                           <td className="px-4 py-3 align-middle">
-                            <MarkButtons row={r} field="teacherMark" />
+                            <MarkButtons row={r} field="teacherMark" canAttendance={canAttendance} onMark={onMark} />
                           </td>
                           <td className="px-4 py-3 align-middle">
                             {r.type === 'Demo' ? (
@@ -942,11 +993,11 @@ export function AttendancePage({
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-semibold text-muted">Student:</span>
-                          <MarkButtons row={r} field="studentMark" />
+                          <MarkButtons row={r} field="studentMark" canAttendance={canAttendance} onMark={onMark} />
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-semibold text-muted">Teacher:</span>
-                          <MarkButtons row={r} field="teacherMark" />
+                          <MarkButtons row={r} field="teacherMark" canAttendance={canAttendance} onMark={onMark} />
                         </div>
                       </div>
                     </div>
@@ -1009,10 +1060,10 @@ export function AttendancePage({
                             </span>
                           </td>
                           <td className="px-4 py-3 align-middle">
-                            <MarkButtons row={r} field="studentMark" />
+                            <MarkButtons row={r} field="studentMark" canAttendance={canAttendance} onMark={onMark} />
                           </td>
                           <td className="px-4 py-3 align-middle">
-                            <MarkButtons row={r} field="teacherMark" />
+                            <MarkButtons row={r} field="teacherMark" canAttendance={canAttendance} onMark={onMark} />
                           </td>
                         </tr>
                       ))}
@@ -1149,8 +1200,8 @@ export function AttendancePage({
                             </div>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <MarkButtons row={coverupSession} field="studentMark" />
-                            <MarkButtons row={coverupSession} field="teacherMark" />
+                            <MarkButtons row={coverupSession} field="studentMark" canAttendance={canAttendance} onMark={onMark} />
+                            <MarkButtons row={coverupSession} field="teacherMark" canAttendance={canAttendance} onMark={onMark} />
                             <Button
                               size="sm"
                               variant="secondary"
@@ -1218,9 +1269,69 @@ export function AttendancePage({
         {view === 'Students' && (
           <div className="overflow-hidden">
             <div className="border-b border-line bg-pale/50 px-4 py-2 text-[11px] text-muted">
-              Click any student row to open their monthly attendance calendar (showing class days, disabled off-days, teacher details, and coverups).
+              Select a student name to open their monthly attendance calendar with class days, off-days, teacher details, and coverups.
             </div>
+            {studentSummaries.length === 0 ? (
+              <EmptyState
+                icon={ListChecks}
+                title={search || teacherFilter !== 'All' ? 'No students match these filters' : 'No student attendance yet'}
+                sub={search || teacherFilter !== 'All' ? 'Try another search or choose a different teacher.' : 'Student attendance summaries will appear here after classes are scheduled.'}
+              />
+            ) : (
+              <>
+            <div className="space-y-3 p-3 xl:hidden">
+              {studentSummaries.map(({ student, summary }) => (
+                <article key={student.id} className="rounded-xl border border-line bg-white p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="break-words text-sm font-bold text-ink">
+                        <EntityHover kind="student" name={student.name} studentId={student.id} data={data} onOpen={onOpenQuickView || (() => onOpenStudentCalendar?.(student))}>
+                          {student.name}
+                        </EntityHover>
+                      </div>
+                      <p className="mt-0.5 break-words text-xs text-muted">
+                        {student.teacher ? `Teacher: ${student.teacher}` : 'Teacher not assigned'}
+                      </p>
+                    </div>
+                    <Badge status={student.status}>{student.status}</Badge>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      ['Present', summary.present, 'text-brand'],
+                      ['Absent', summary.absent, 'text-danger'],
+                      ['Excused', summary.excused, 'text-gold'],
+                      ['Pending', summary.pendingCount, 'text-gold'],
+                    ].map(([label, value, color]) => (
+                      <div key={label} className="rounded-lg bg-pale/70 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-muted">{label}</span>
+                        <b className={`mt-0.5 block text-sm ${color}`}>{value}</b>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-muted">
+                      Coverups: {summary.coverupCompletedCount} done · {summary.coverupScheduledCount} booked · {summary.needsCoverupCount} needed
+                    </span>
+                    <b className="text-ink">
+                      {summary.attendanceRate !== null ? `${summary.attendanceRate}% attendance` : 'No attendance yet'}
+                    </b>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div className="hidden overflow-hidden xl:block">
             <table className="w-full table-fixed border-collapse text-left text-xs">
+              <colgroup>
+                <col style={{ width: '24%' }} />
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '11%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '10%' }} />
+              </colgroup>
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                   <SortableTh label="Student" sortKey="name" sort={sortsByView.Students} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
@@ -1309,12 +1420,70 @@ export function AttendancePage({
                 ))}
               </tbody>
             </table>
+            </div>
+              </>
+            )}
           </div>
         )}
         {/* TEACHER SUMMARY VIEW */}
         {view === 'Teachers' && (
           <div className="overflow-hidden">
+            {teacherSummaries.length === 0 ? (
+              <EmptyState
+                icon={ListChecks}
+                title={search || teacherFilter !== 'All' ? 'No teachers match these filters' : 'No teacher attendance yet'}
+                sub={search || teacherFilter !== 'All' ? 'Try another search or choose a different teacher.' : 'Teacher attendance summaries will appear here after classes are scheduled.'}
+              />
+            ) : (
+              <>
+            <div className="space-y-3 p-3 xl:hidden">
+              {teacherSummaries.map(({ teacher, summary }) => (
+                <article key={teacher.id} className="rounded-xl border border-line bg-white p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 break-words text-sm font-bold text-ink">
+                      {go ? (
+                        <EntityHover kind="teacher" name={teacher.name} teacherId={teacher.id} data={data} onOpen={onOpenQuickView || (() => go('Teachers', { selected: teacher }))}>
+                          {teacher.name}
+                        </EntityHover>
+                      ) : teacher.name}
+                    </div>
+                    <Badge status={teacher.status}>{teacher.status}</Badge>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      ['Students', summary.students.length],
+                      ['Weekly classes', summary.slots.length],
+                      ['Conducted', summary.conductedCount],
+                      ['Demos', summary.demosConducted],
+                      ['Pending', summary.pendingCount],
+                      ['Today', summary.todaySessions.length],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-lg bg-pale/70 px-2.5 py-2">
+                        <span className="block text-[10px] font-semibold text-muted">{label}</span>
+                        <b className="mt-0.5 block text-sm text-ink">{value}</b>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-muted">
+                    Punctuality: <b className="text-ink">{summary.punctualityRate != null ? `${summary.punctualityRate}%` : '—'}</b>
+                    {summary.punctualityRate != null && ` (${summary.teacherPresent} present · ${summary.teacherAbsent} absent · ${summary.teacherExcused} excused)`}
+                  </p>
+                </article>
+              ))}
+            </div>
+            <div className="hidden overflow-hidden xl:block">
             <table className="w-full table-fixed border-collapse text-left text-xs">
+              <colgroup>
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '7%' }} />
+              </colgroup>
               <thead>
                 <tr className="border-b border-brand/15 bg-mint/55 text-[11px] font-bold uppercase tracking-wider text-brand/90">
                   <SortableTh label="Teacher" sortKey="name" sort={sortsByView.Teachers} onSort={handleHeaderSort} className="px-4 py-3 align-middle" />
@@ -1367,6 +1536,9 @@ export function AttendancePage({
                 ))}
               </tbody>
             </table>
+            </div>
+              </>
+            )}
           </div>
         )}
       </Card>

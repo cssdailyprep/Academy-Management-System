@@ -208,6 +208,18 @@ export function TasksPage({
     return sortItems(filtered, alertSort, ALERT_SORTS);
   }, [autoAlerts, categoryFilter, priorityFilter, search, alertSort]);
 
+  const hasTaskFilters = Boolean(
+    search.trim() || categoryFilter !== 'All' || priorityFilter !== 'All' ||
+    assigneeFilter !== 'All' || !showDone
+  );
+  const clearTaskFilters = () => {
+    setSearch('');
+    setCategoryFilter('All');
+    setPriorityFilter('All');
+    setAssigneeFilter('All');
+    setShowDone(true);
+  };
+
   const activeTask = useMemo(
     () => (selected?.id ? tasks.find((t) => t.id === selected.id) || null : null),
     [selected, tasks]
@@ -539,9 +551,19 @@ export function TasksPage({
         eyebrow="DAILY WORK · TASKS & EVENTS"
         title="Tasks"
         sub="Track follow-ups, fee reminders, and daily academy tasks."
+        primaryAction={
+          <>
+            <Button variant="soft" onClick={() => askPrompt('Prioritize my open tasks and pending follow-ups for today and suggest what to handle first.')}>
+              <Sparkles size={14} /> Prioritize Tasks
+            </Button>
+            {canTasks && <Button variant="primary" onClick={() => setModal({ type: 'record', table: 'tasks', record: { dueDate: today, priority: 'High', status: 'To Do', category: 'Operations', assignee: 'Admin' } })}>
+              <Plus size={15} /> Add task
+            </Button>}
+          </>
+        }
         action={
           <>
-            <div className="inline-flex rounded-lg border border-line bg-pale p-0.5">
+            <div className="mr-auto inline-flex rounded-lg border border-line bg-pale p-0.5">
               <button
                 type="button"
                 className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-brand shadow-xs"
@@ -559,28 +581,6 @@ export function TasksPage({
             <Button variant="soft" onClick={() => setReportOpen(true)}>
               <Copy size={14} /> Daily Report
             </Button>
-            <Button
-              variant="soft"
-              onClick={() =>
-                askPrompt('Prioritize my open tasks and pending follow-ups for today and suggest what to handle first.')
-              }
-            >
-              <Sparkles size={14} /> Prioritize Tasks
-            </Button>
-            {canTasks && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  setModal({
-                    type: 'record',
-                    table: 'tasks',
-                    record: { dueDate: today, priority: 'High', status: 'To Do', category: 'Operations', assignee: 'Admin' },
-                  })
-                }
-              >
-                <Plus size={15} /> Add task
-              </Button>
-            )}
           </>
         }
       />
@@ -718,7 +718,7 @@ export function TasksPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5">
+                <div className="order-last ml-auto flex h-8 items-center gap-1.5 rounded-lg border border-line bg-pale px-2.5 max-sm:ml-0 max-sm:w-full">
                   <Search size={14} className="text-muted" />
                   <input
                     value={search}
@@ -765,7 +765,7 @@ export function TasksPage({
                         : 'border-line bg-white text-muted'
                     }`}
                   >
-                    {showDone ? 'Show completed' : 'Hide completed'}
+                    {showDone ? 'Hide completed' : 'Show completed'}
                   </button>
                 )}
 
@@ -774,6 +774,11 @@ export function TasksPage({
                   sort={view === 'Alerts' ? alertSort : taskSort}
                   onChange={view === 'Alerts' ? setAlertSort : setTaskSort}
                 />
+                {hasTaskFilters && (
+                  <Button size="sm" variant="secondary" onClick={clearTaskFilters}>
+                    <X size={13} /> Clear filters
+                  </Button>
+                )}
               </div>
             </div>
 

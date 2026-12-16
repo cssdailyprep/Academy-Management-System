@@ -165,7 +165,7 @@ export function LeadMessagesPage({ data, onNotify, askPrompt, go }) {
         eyebrow="NEW LEADS · WHATSAPP COPY-PASTE"
         title="Lead Messages"
         sub="For every new lead: pick the lead, tick the parts to include, then copy one ready message — or copy any single part on its own."
-        action={
+        primaryAction={
           askPrompt ? (
             <Button
               variant="soft"

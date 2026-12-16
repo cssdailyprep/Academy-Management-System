@@ -522,20 +522,14 @@ export function StaffAccessPage({
         eyebrow="TEAM & PERMISSIONS"
         title="Staff Access"
         sub="Create staff login accounts, assign roles, and control what each team member can view or change."
+        primaryAction={
+          <>
+            {askPrompt && <Button variant="soft" onClick={() => askPrompt('Explain our staff roles (Admin, Manager, Attendance, Viewer) and suggest which role to assign for a new coordinator or attendance staff.')}><Sparkles size={14} /> Ask Assistant</Button>}
+            {canManageStaff && <Button variant="primary" onClick={() => setModalState({ mode: 'create' })}><Plus size={15} /> Create staff account</Button>}
+          </>
+        }
         action={
           <>
-            {askPrompt && (
-              <Button
-                variant="soft"
-                onClick={() =>
-                  askPrompt(
-                    'Explain our staff roles (Admin, Manager, Attendance, Viewer) and suggest which role to assign for a new coordinator or attendance staff.'
-                  )
-                }
-              >
-                <Sparkles size={14} /> Ask Assistant
-              </Button>
-            )}
             {hasCloudAuth && isSignedIn && onRefreshMembers && (
               <Button
                 variant="secondary"
@@ -544,14 +538,6 @@ export function StaffAccessPage({
               >
                 <RefreshCw size={14} className={loadingDirectory ? 'animate-spin' : ''} />
                 Refresh
-              </Button>
-            )}
-            {canManageStaff && (
-              <Button
-                variant="primary"
-                onClick={() => setModalState({ mode: 'create' })}
-              >
-                <Plus size={15} /> Create staff account
               </Button>
             )}
           </>

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, ListSkeleton, PageHeader } from './ui.jsx';
 import { usePermissions } from '../lib/permissions.js';
+import { downloadCsv } from '../lib/csvExport.js';
 
 const API_BASE = (import.meta.env.VITE_WHATSAPP_BOT_API || '/api/whatsapp').replace(/\/+$/, '');
 const api = (p) => `${API_BASE}${p}`;
@@ -135,8 +136,9 @@ function fileToDataUrl(file) {
 }
 
 export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
-  const { canEdit, canManageStaff } = usePermissions();
+  const { canEdit, canManageStaff, can } = usePermissions();
   const canControl = canEdit || canManageStaff;
+  const canExport = can ? can('messaging') : canControl;
 
   const [tab, setTab] = useState(initialTab === 'web' ? 'web' : 'inbox');
   const [status, setStatus] = useState(null);
@@ -310,6 +312,25 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
     finally { setBusy(''); }
   };
 
+  const exportChats = () => {
+    const ok = downloadCsv(`SYB-whatsapp-chats-${new Date().toISOString().slice(0, 10)}.csv`, chats.map((c) => ({
+      Chat: chatLabel(c), Phone: c.number || '', Type: isGroup(c.jid) ? 'Group' : 'Direct',
+      LastMessage: prettyText({ text: c.lastText, type: c.lastType }), LastMessageDirection: c.lastDirection === 'out' ? 'Sent' : 'Received',
+      LastMessageAt: c.lastTs ? new Date(c.lastTs).toISOString() : '', UnreadMessages: c.unread || 0,
+    })));
+    onNotify?.(ok ? `Exported ${chats.length} WhatsApp chats.` : 'There are no chats to export.');
+  };
+
+  const exportMessages = () => {
+    const ok = downloadCsv(`SYB-whatsapp-messages-${jidLabel(activeJid) || 'chat'}-${new Date().toISOString().slice(0, 10)}.csv`, messages.map((m) => ({
+      Chat: chatLabel(activeChat), Phone: activeChat?.number || '',
+      Direction: m.fromMe ? 'Sent' : 'Received', Sender: m.sender || '',
+      DateTime: m.ts ? new Date(m.ts).toISOString() : '', Type: m.type || '',
+      Message: prettyText(m), FileName: m.fileName || '', DeliveryStatus: m.status || '', MessageId: m.id || '',
+    })));
+    onNotify?.(ok ? `Exported ${messages.length} loaded messages. The inbox loads up to 300 messages per chat.` : 'There are no loaded messages to export.');
+  };
+
   const openOfficialWeb = () => window.open('https://web.whatsapp.com', '_blank', 'noopener,noreferrer');
   const startCall = (kind) => {
     setTab('web');
@@ -324,7 +345,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
         eyebrow="WHATSAPP INBOX"
         title="WhatsApp Inbox"
         sub="Your WhatsApp Web inside the academy desk. Scan once here - this inbox and the bot stay connected on the same session."
-        action={
+        primaryAction={
           <div className="flex flex-wrap items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${connected ? 'bg-mint text-brand border-brand/15' : 'bg-[#f7f1e5] text-gold border-gold/20'}`}>
               <span className={`size-1.5 rounded-full ${connected ? 'bg-brand' : 'bg-gold'}`} />
@@ -424,11 +445,9 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                 <b className="block break-words text-sm font-bold text-ink">WhatsApp</b>
                 <span className="block text-[10px] text-muted">Web inbox - same session as bot</span>
               </div>
-              {canControl && (
-                <button type="button" title="Log out WhatsApp" onClick={logout} disabled={busy === 'logout'} className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-white hover:text-danger disabled:opacity-40">
-                  {busy === 'logout' ? <LoaderCircle size={15} className="animate-spin" /> : <LogOut size={15} />}
-                </button>
-              )}
+              {canExport && <Button variant="secondary" size="sm" onClick={exportChats} disabled={!chats.length}><Download size={13} /> Chats</Button>}
+              {canControl && <Button variant="secondary" size="sm" title="Import older chats (requires a new QR scan)" onClick={relink} disabled={busy === 'relink'}>{busy === 'relink' ? <LoaderCircle size={14} className="animate-spin" /> : <History size={14} />} Import older</Button>}
+              {canControl && <button type="button" title="Log out WhatsApp" onClick={logout} disabled={busy === 'logout'} className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-white hover:text-danger disabled:opacity-40">{busy === 'logout' ? <LoaderCircle size={15} className="animate-spin" /> : <LogOut size={15} />}</button>}
             </div>
 
             <div className="shrink-0 border-b border-line p-3">
@@ -495,6 +514,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                     <b className="block break-words text-[13px] font-bold text-ink">{chatLabel(activeChat)}</b>
                     <span className="block break-words text-[10px] text-muted">{connected ? 'online' : 'connecting...'}{isGroup(activeChat.jid) ? ' - group' : activeChat.number ? ` - ${formatPhone(activeChat.number)}` : ''}</span>
                   </div>
+                  {canExport && <Button variant="secondary" size="sm" onClick={exportMessages} disabled={!messages.length}><Download size={13} /> Export loaded</Button>}
                   <button type="button" title="Voice call (opens WhatsApp Web)" onClick={() => startCall('voice')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Phone size={15} /></button>
                   <button type="button" title="Video call (opens WhatsApp Web)" onClick={() => startCall('video')} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><Video size={15} /></button>
                   <button type="button" title="Refresh messages" onClick={() => load(true)} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-white hover:text-brand"><RefreshCw size={15} /></button>

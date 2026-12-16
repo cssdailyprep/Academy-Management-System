@@ -57,6 +57,12 @@ export function StudentLinksPage({ data, onNotify, askPrompt, onUpsertLink, onDe
     });
   }, [links, query, categoryFilter]);
 
+  const hasLinkFilters = Boolean(query.trim() || categoryFilter !== 'All');
+  const clearLinkFilters = () => {
+    setQuery('');
+    setCategoryFilter('All');
+  };
+
   const copyText = async (text, key, toastLabel) => {
     const value = String(text || '').trim();
     if (!value) return;
@@ -126,7 +132,7 @@ export function StudentLinksPage({ data, onNotify, askPrompt, onUpsertLink, onDe
         eyebrow="FOR STUDENTS · GAMES & PRACTICE LINKS"
         title="Student Links"
         sub="Save the game and practice links you send to students, then copy the link or open WhatsApp with the message ready to paste."
-        action={
+        primaryAction={
           askPrompt ? (
             <Button
               variant="soft"
@@ -237,7 +243,7 @@ export function StudentLinksPage({ data, onNotify, askPrompt, onUpsertLink, onDe
 
       <div className="space-y-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <label className="relative block min-w-0 flex-1 text-xs font-semibold text-ink sm:max-w-sm">
+          <label className="order-last relative block w-full min-w-0 text-xs font-semibold text-ink sm:ml-auto sm:w-64">
             <span className="sr-only">Search saved links</span>
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
@@ -280,6 +286,11 @@ export function StudentLinksPage({ data, onNotify, askPrompt, onUpsertLink, onDe
               );
             })}
           </div>
+          {hasLinkFilters && (
+            <Button size="sm" variant="secondary" onClick={clearLinkFilters}>
+              <X size={13} /> Clear filters
+            </Button>
+          )}
         </div>
 
         {links.length === 0 ? (

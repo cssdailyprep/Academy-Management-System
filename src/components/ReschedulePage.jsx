@@ -119,6 +119,13 @@ export function ReschedulePage({
       ])
   );
 
+  const hasBoardFilters = Boolean(query.trim() || teacherFilter !== 'All' || (tab === 'history' && historyStatus !== 'All'));
+  const clearBoardFilters = () => {
+    setQuery('');
+    setTeacherFilter('All');
+    setHistoryStatus('All');
+  };
+
   const studentNeeds = useMemo(() => {
     if (!modal?.record) return [];
     const key = studentKey(modal.record);
@@ -242,7 +249,7 @@ export function ReschedulePage({
         eyebrow="ATTENDANCE · RESCHEDULE & COVERUPS"
         title="Reschedule"
         sub="Every regular class that was not conducted stays here until it is covered. Arrange a coverup class, follow it through, and keep the full record of what happened."
-        action={
+        primaryAction={
           askPrompt ? (
             <Button
               variant="soft"
@@ -368,6 +375,11 @@ export function ReschedulePage({
                 </option>
               ))}
             </select>
+            {hasBoardFilters && (
+              <Button size="sm" variant="secondary" onClick={clearBoardFilters}>
+                <RotateCcw size={13} /> Clear filters
+              </Button>
+            )}
           </div>
         </div>
         <p className="mt-2 text-[11px] text-muted">{countsLine}</p>

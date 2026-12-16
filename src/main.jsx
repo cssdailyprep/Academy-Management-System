@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -14,6 +14,7 @@ import {
   CalendarRange,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   ArrowLeft,
@@ -165,37 +166,110 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Pages load eagerly (static imports) on purpose: lazy-loaded page chunks
-// repeatedly failed with "Failed to fetch dynamically imported module"
-// whenever the dev server restarted/HMR updated or a deploy replaced chunk
-// files under an open tab, stranding every section behind the error card.
-// Reliability first — with no page-level dynamic imports that failure class
-// cannot happen. (The big xlsx library still loads lazily via
-// loadSpreadsheetTools, only when an export/import actually runs.)
-import { OverviewPage } from './components/OverviewPage.jsx';
-import { TasksPage } from './components/TasksPage.jsx';
-import { EventsPage } from './components/EventsPage.jsx';
-import { SchedulePage } from './components/SchedulePage.jsx';
-import { AttendancePage } from './components/AttendancePage.jsx';
-import { ReschedulePage } from './components/ReschedulePage.jsx';
-import { StudentAttendanceModal } from './components/StudentAttendanceModal.jsx';
-import { IssuesPage } from './components/IssuesPage.jsx';
-import { FollowUpsPage } from './components/FollowUpsPage.jsx';
-import { PageIssueBanner } from './components/PageIssueBanner.jsx';
-import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
-import { LeadMessagesPage } from './components/LeadMessagesPage.jsx';
-import { StudentLinksPage } from './components/StudentLinksPage.jsx';
+function lazyPage(importFn) {
+  return lazy(() =>
+    importFn().catch((err) => {
+      if (isChunkLoadError(err)) {
+        const didReload = reloadForFreshAssets(String(err?.message || 'chunk'));
+        if (didReload) return new Promise(() => {});
+      }
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          importFn().then(resolve).catch(reject);
+        }, 800);
+      });
+    })
+  );
+}
+
+// Critical wrappers — tiny, always used
+const PageIssueBanner = lazyPage(() => import('./components/PageIssueBanner.jsx').then((m) => ({ default: m.PageIssueBanner })));
+const StudentAttendanceModal = lazyPage(() =>
+  import('./components/StudentAttendanceModal.jsx').then((m) => ({ default: m.StudentAttendanceModal }))
+);
+const RecordDetail = lazyPage(() => import('./components/RecordDetail.jsx').then((m) => ({ default: m.RecordDetail })));
+const Sidebar = lazyPage(() => import('./components/Sidebar.jsx'));
+
+// Heavy pages — code-split
+const OverviewPage = lazyPage(() => import('./components/OverviewPage.jsx').then((m) => ({ default: m.OverviewPage })));
+const TasksPage = lazyPage(() => import('./components/TasksPage.jsx').then((m) => ({ default: m.TasksPage })));
+const EventsPage = lazyPage(() => import('./components/EventsPage.jsx').then((m) => ({ default: m.EventsPage })));
+const SchedulePage = lazyPage(() => import('./components/SchedulePage.jsx').then((m) => ({ default: m.SchedulePage })));
+const AttendancePage = lazyPage(() => import('./components/AttendancePage.jsx').then((m) => ({ default: m.AttendancePage })));
+const ReschedulePage = lazyPage(() => import('./components/ReschedulePage.jsx').then((m) => ({ default: m.ReschedulePage })));
+const IssuesPage = lazyPage(() => import('./components/IssuesPage.jsx').then((m) => ({ default: m.IssuesPage })));
+const FollowUpsPage = lazyPage(() => import('./components/FollowUpsPage.jsx').then((m) => ({ default: m.FollowUpsPage })));
+const PaymentDetailsPage = lazyPage(() =>
+  import('./components/PaymentDetailsPage.jsx').then((m) => ({ default: m.PaymentDetailsPage }))
+);
+const LeadMessagesPage = lazyPage(() =>
+  import('./components/LeadMessagesPage.jsx').then((m) => ({ default: m.LeadMessagesPage }))
+);
+const StudentLinksPage = lazyPage(() =>
+  import('./components/StudentLinksPage.jsx').then((m) => ({ default: m.StudentLinksPage }))
+);
+const CoursesPage = lazyPage(() => import('./components/CoursesPage.jsx').then((m) => ({ default: m.CoursesPage })));
+const TeacherPayoutsPage = lazyPage(() =>
+  import('./components/TeacherPayoutsPage.jsx').then((m) => ({ default: m.TeacherPayoutsPage }))
+);
+const QuickCopyHubPage = lazyPage(() =>
+  import('./components/QuickCopyHubPage.jsx').then((m) => ({ default: m.QuickCopyHubPage }))
+);
+const RecordsPage = lazyPage(() => import('./components/RecordsPage.jsx').then((m) => ({ default: m.RecordsPage })));
+const SettingsPage = lazyPage(() => import('./components/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage })));
+const StaffAccessPageLazy = lazyPage(() =>
+  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccessPage }))
+);
+const StaffAccountModalLazy = lazyPage(() =>
+  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccountModal }))
+);
+const WhatsAppBotPage = lazyPage(() =>
+  import('./components/WhatsAppBotPage.jsx').then((m) => ({ default: m.WhatsAppBotPage }))
+);
+const WhatsAppInboxPage = lazyPage(() =>
+  import('./components/WhatsAppInboxPage.jsx').then((m) => ({ default: m.WhatsAppInboxPage }))
+);
+const ZoomPage = lazyPage(() => import('./components/ZoomPage.jsx').then((m) => ({ default: m.ZoomPage })));
+const ImportModalLazy = lazyPage(() => import('./components/Modals.jsx').then((m) => ({ default: m.ImportModal })));
+const QuickAddModalLazy = lazyPage(() => import('./components/Modals.jsx').then((m) => ({ default: m.QuickAddModal })));
+const RecordFormModalLazy = lazyPage(() => import('./components/Modals.jsx').then((m) => ({ default: m.RecordFormModal })));
+
+function StaffAccessPage(props) {
+  return (
+    <Suspense fallback={<div className="p-6"><PageSkeleton cards={2} rows={5} /></div>}>
+      <StaffAccessPageLazy {...props} />
+    </Suspense>
+  );
+}
+function StaffAccountModal(props) {
+  return (
+    <Suspense fallback={null}>
+      <StaffAccountModalLazy {...props} />
+    </Suspense>
+  );
+}
+function ImportModal(props) {
+  return (
+    <Suspense fallback={null}>
+      <ImportModalLazy {...props} />
+    </Suspense>
+  );
+}
+function QuickAddModal(props) {
+  return (
+    <Suspense fallback={null}>
+      <QuickAddModalLazy {...props} />
+    </Suspense>
+  );
+}
+function RecordFormModal(props) {
+  return (
+    <Suspense fallback={null}>
+      <RecordFormModalLazy {...props} />
+    </Suspense>
+  );
+}
 import { deleteStudentLink, upsertStudentLink } from './lib/studentLinks.js';
-import { CoursesPage } from './components/CoursesPage.jsx';
-import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
-import { RecordsPage } from './components/RecordsPage.jsx';
-import { RecordDetail } from './components/RecordDetail.jsx';
-import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
-import { SettingsPage } from './components/SettingsPage.jsx';
-import { StaffAccessPage, StaffAccountModal } from './components/StaffAccessPage.jsx';
-import { WhatsAppBotPage } from './components/WhatsAppBotPage.jsx';
-import { WhatsAppInboxPage } from './components/WhatsAppInboxPage.jsx';
-import { ZoomPage } from './components/ZoomPage.jsx';
 import {
   addZoomMeeting,
   applyZoomAttendance,
@@ -214,7 +288,17 @@ import {
   sendWhatsAppMessage,
   setZoomAccessTokenProvider,
 } from './lib/zoom.js';
-import { Button, ModalShell, PageSkeleton, TableSkeleton, Toast, ToastStack, useBodyScrollLock } from './components/ui.jsx';
+import {
+  AppShellSkeleton,
+  Button,
+  ModalShell,
+  PageSkeleton,
+  SidebarSkeleton,
+  TableSkeleton,
+  Toast,
+  ToastStack,
+  useBodyScrollLock,
+} from './components/ui.jsx';
 import {
   PAGE_PERMISSION_MAP,
   PermissionsProvider,
@@ -575,7 +659,7 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
         </div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_12px_rgba(23,77,63,0.04)]">
-          <div className="divide-y divide-line xl:hidden">
+          <div className="divide-y divide-line 2xl:hidden">
             {visible.map((d) => (
               <div key={d.id || `${d.name}-${d.date}-${d.time}`} className="space-y-1.5 p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -592,7 +676,7 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
               </div>
             ))}
           </div>
-          <div className="hidden overflow-hidden xl:block">
+          <div className="hidden overflow-hidden 2xl:block">
             <table className="w-full table-fixed border-collapse text-left text-xs">
               <colgroup>
                 <col className="w-[20%]" />
@@ -959,6 +1043,7 @@ function App() {
   const [aiBusy, setAiBusy] = useState(false);
   const [pendingAction, setPendingAction] = useState(null);
   const [lastAppliedUndo, setLastAppliedUndo] = useState(null);
+  const [queuedChats, setQueuedChats] = useState([]);
   const [aiMode, setAiMode] = useState(() => {
     try {
       const saved = localStorage.getItem('syb_ai_mode');
@@ -973,10 +1058,15 @@ function App() {
   const aiAbortRef = useRef(null);
   const aiRateRef = useRef([]);
   const chatRef = useRef(chat);
+  const queuedChatsRef = useRef([]);
+  const aiBusyRef = useRef(false);
+  const dispatchChatRef = useRef(null);
+  const skipQueueDrainRef = useRef(false);
   const goalResumeRanRef = useRef(false);
 
   // Cloud / Auth State
   const fileRef = useRef(null);
+  const importTargetRef = useRef('');
   const PASSWORD_RECOVERY_FLAG = 'syb_password_recovery';
   const [passwordRecovery, setPasswordRecovery] = useState(
     () =>
@@ -1539,6 +1629,14 @@ function App() {
     chatRef.current = chat;
   }, [chat]);
 
+  useEffect(() => {
+    queuedChatsRef.current = queuedChats;
+  }, [queuedChats]);
+
+  useEffect(() => { aiBusyRef.current = aiBusy; }, [aiBusy]);
+
+  useEffect(() => { dispatchChatRef.current = dispatchChat; });
+
   // --- Access control ---
   const member = useMemo(
     () =>
@@ -1603,6 +1701,10 @@ function App() {
       canEditTable: (table) => canEditTable(member, table, hasCloudAuth),
     }),
     [member, canEdit, isAdmin, hasCloudAuth]
+  );
+  const canViewPage = useCallback(
+    (label) => canMemberViewPage(member, label, hasCloudAuth),
+    [member, hasCloudAuth]
   );
 
   const guardEdit = () => {
@@ -1763,8 +1865,7 @@ function App() {
         'Daily Work',
         [
           ['Dashboard', LayoutDashboard],
-          ['Tasks', CheckSquare],
-          ['Events', CalendarRange],
+          ['Tasks & Events', ListChecks],
           ['Schedule', CalendarDays],
           ['Attendance', ListChecks],
           ['Reschedule', RotateCcw],
@@ -2881,6 +2982,19 @@ function App() {
           'zoomemail',
           'fee',
           'payment',
+          'title',
+          'eventtitle',
+          'category',
+          'allday',
+          'location',
+          'meetinglink',
+          'link',
+          'attendees',
+          'notes',
+          'end',
+          'endtime',
+          'eventdate',
+          'eventtime',
         ]);
         wb.SheetNames.forEach((n) => {
           const raw = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' });
@@ -2896,7 +3010,9 @@ function App() {
           const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '', range: headerAt });
           if (rows.length && scoreMax > 1) parsed[n] = rows;
         });
-        setModal({ type: 'import', parsed, file: file.name, table: activeTable || 'students' });
+        const targetTable = importTargetRef.current || activeTable || 'students';
+        importTargetRef.current = '';
+        setModal({ type: 'import', parsed, file: file.name, table: targetTable });
         setToast(`Ready to review ${file.name}.`, { kind: 'info' });
       } catch {
         setToast('Could not read that spreadsheet file');
@@ -2905,6 +3021,15 @@ function App() {
     reader.onerror = () => setToast('Could not read that spreadsheet file', { kind: 'error' });
     reader.readAsArrayBuffer(file);
     if (fileRef.current) fileRef.current.value = '';
+  }
+
+  function openSpreadsheetImport(table = '') {
+    if (!guardPerm('manageBackups', 'import spreadsheets')) return;
+    importTargetRef.current = table;
+    if (fileRef.current) {
+      fileRef.current.value = '';
+      fileRef.current.click();
+    }
   }
 
   async function exportRows(table, rowsToExport, format = 'xlsx') {
@@ -3302,6 +3427,7 @@ function App() {
     };
 
     setChat([...historyMessages, assistantStub]);
+    aiBusyRef.current = true;
     setAiBusy(true);
     setPendingAction(null);
     setLastAppliedUndo(null);
@@ -3715,6 +3841,18 @@ function App() {
     } finally {
       aiAbortRef.current = null;
       setAiBusy(false);
+      const nextQueued = queuedChatsRef.current[0];
+      if (nextQueued && !aiAbortRef.current) {
+        setQueuedChats((prev) => prev.filter((q) => q.id !== nextQueued.id));
+        setTimeout(() => {
+          if (!aiBusyRef.current) {
+            const ok = dispatchChatRef.current?.(nextQueued.content, { source: 'queue' });
+            if (ok === false) {
+              setQueuedChats((prev) => [nextQueued, ...prev.filter((q) => q.id !== nextQueued.id)]);
+            }
+          }
+        }, 0);
+      }
     }
   }
 
@@ -3737,6 +3875,30 @@ function App() {
         error: 'permission',
         text: `Could not run the Zoom action — your ${member.role} access does not include Teachers & Zoom.`,
       };
+    }
+    if (fx?.type === 'export_spreadsheet') {
+      const p = fx.payload || {};
+      const permission = TABLE_PERMISSION_MAP[p.table];
+      if (!permission || !hasMemberPermission(member, permission, hasCloudAuth)) {
+        return { ok: false, error: 'permission', text: `Could not export ${p.table || 'this list'} — your account does not have access to that section.` };
+      }
+      if (!Array.isArray(p.rows) || !p.rows.length) {
+        return { ok: false, error: 'empty spreadsheet', text: 'No matching records were available to export.' };
+      }
+      try {
+        const XLSX = await loadSpreadsheetTools();
+        const worksheet = XLSX.utils.json_to_sheet(p.rows);
+        worksheet['!cols'] = (p.columns || []).map((column) => ({ wch: Math.min(36, Math.max(12, String(column).length + 4)) }));
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, String(p.table || 'Export').slice(0, 31));
+        XLSX.writeFile(workbook, `${String(p.filename || `SYB-${p.table}-${todayISO()}`).replace(/\.xlsx$/i, '')}.xlsx`);
+        return {
+          ok: true,
+          text: `Downloaded ${p.count || p.rows.length} ${p.table} row${(p.count || p.rows.length) === 1 ? '' : 's'} as an Excel spreadsheet${p.filterDescription ? ` (${p.filterDescription})` : ''}.`,
+        };
+      } catch {
+        return { ok: false, error: 'spreadsheet export failed', text: 'The spreadsheet could not be created. Please try again.' };
+      }
     }
     if (fx?.type === 'copy_demo_link') {
       const p = fx.payload || {};
@@ -3783,28 +3945,25 @@ function App() {
         text: `Could not copy automatically. Open Lead Messages to copy the message for ${p.name || 'this lead'} manually.`,
       };
     }
-    if (fx?.type === 'copy_student_link') {
+    if (fx?.type === 'copy_schedule_info' || fx?.type === 'copy_event_info' || fx?.type === 'copy_attendance_info' || fx?.type === 'copy_teacher_info' || fx?.type === 'copy_student_info' || fx?.type === 'copy_demo_info' || fx?.type === 'copy_demos_list' || fx?.type === 'copy_student_link') {
       const p = fx.payload || {};
       const text = String(p.text || p.url || '').trim();
-      if (!text) {
-        return {
-          ok: false,
-          error: 'empty link',
-          text: 'Could not copy that student link — no link was selected. Open Student Links and copy it from there.',
-        };
-      }
+      if (!text) return { ok: false, error: 'empty', text: `Nothing to copy — no details were found.` };
       const ok = await copyToClipboard(text);
       if (ok) {
-        return {
-          ok: true,
-          text: `Student link "${p.title || 'link'}" copied — ready to send${p.studentName ? ` to ${p.studentName}` : ''}.`,
+        const labelMap = {
+          copy_teacher_info: `${p.teacherName||'Teacher'}'s ${(p.preset||'full')} info`,
+          copy_student_info: `${p.studentName||'Student'} info`,
+          copy_demo_info: `Demo info for ${p.studentName||'demo'}`,
+          copy_demos_list: `${p.count||''} demos (${p.when||'filtered'})`,
+          copy_student_link: `Student link "${p.title||'link'}"`,
+          copy_schedule_info: `Schedule for ${p.date||'selected day'}`,
+          copy_event_info: `Event ${p.title||''}`,
+          copy_attendance_info: `Attendance details for ${p.studentName||'the class'}`,
         };
+        return { ok: true, text: `${labelMap[fx.type]||'Info'} copied — ready to paste on WhatsApp. Nothing was sent.` };
       }
-      return {
-        ok: false,
-        error: 'clipboard unavailable',
-        text: `Could not copy automatically. Open Student Links to copy "${p.title || 'this link'}" manually: ${p.url || text}`,
-      };
+      return { ok: false, error: 'clipboard unavailable', text: `Could not copy — please open Quick Copy or the relevant page and use Copy button. Text: ${text.slice(0,400)}` };
     }
     if (fx?.type === 'import_whatsapp_bookings') {
       try {
@@ -3940,6 +4099,7 @@ function App() {
     };
 
     setChat([...historyMessages, assistantStub]);
+    aiBusyRef.current = true;
     setAiBusy(true);
     setActiveGoal(initialGoalState);
     setPendingAction(null);
@@ -4108,21 +4268,33 @@ function App() {
       aiAbortRef.current = null;
       setActiveGoal(null);
       setAiBusy(false);
+      const nextQueued = queuedChatsRef.current[0];
+      if (nextQueued && !aiAbortRef.current) {
+        setQueuedChats((prev) => prev.filter((q) => q.id !== nextQueued.id));
+        setTimeout(() => {
+          if (!aiBusyRef.current) {
+            const ok = dispatchChatRef.current?.(nextQueued.content, { source: 'queue' });
+            if (ok === false) {
+              setQueuedChats((prev) => [nextQueued, ...prev.filter((q) => q.id !== nextQueued.id)]);
+            }
+          }
+        }, 0);
+      }
     }
   }
 
-  function sendChat(overrideText) {
-    const text = String(overrideText ?? chatText).trim();
-    if (!text || aiBusy) return;
-    if (!takeAiRateLimitSlot()) return;
+  function dispatchChat(text, { source = 'input' } = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return false;
+    if (!takeAiRateLimitSlot()) return false;
     const userMessage = {
       id: `MSG-${genId('M')}`,
       role: 'user',
-      content: text,
+      content: clean,
       createdAt: new Date().toISOString(),
     };
     const nextHistory = [...chatRef.current, userMessage];
-    if (overrideText === undefined) setChatText('');
+    if (source === 'input') setChatText('');
 
     let conversation = (data.agentChats || []).find((c) => c.id === activeChatId);
     if (conversation) {
@@ -4138,6 +4310,59 @@ function App() {
     } else {
       runChatTurn(nextHistory, conversation.id);
     }
+    return true;
+  }
+
+  function enqueueChat(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    setQueuedChats((prev) => [...prev, {
+      id: `Q-${genId('Q')}`,
+      content: clean,
+      createdAt: new Date().toISOString(),
+    }]);
+    setChatText('');
+    setToast('Message queued. It will send automatically when the current reply finishes.', { kind: 'info' });
+  }
+
+  function removeQueuedChat(id) {
+    setQueuedChats((prev) => prev.filter((q) => q.id !== id));
+  }
+
+  function editQueuedChat(id) {
+    const item = queuedChatsRef.current.find((q) => q.id === id);
+    if (!item) return;
+    setQueuedChats((prev) => prev.filter((q) => q.id !== id));
+    setChatText(item.content);
+  }
+
+  function sendQueuedChatNow(id) {
+    // "Send next" means: put this item at the front of the queue.
+    // It will auto-send when the current reply finishes (or immediately if idle).
+    const item = queuedChatsRef.current.find((q) => q.id === id);
+    if (!item) return;
+    const rest = queuedChatsRef.current.filter((q) => q.id !== id);
+    const next = [item, ...rest];
+    queuedChatsRef.current = next;
+    setQueuedChats(next);
+    if (!aiBusyRef.current) {
+      const first = next[0];
+      queuedChatsRef.current = next.slice(1);
+      setQueuedChats(queuedChatsRef.current);
+      dispatchChat(first.content, { source: 'queue' });
+    } else {
+      setToast('Moved to next in queue. It will send after the current reply.', { kind: 'info' });
+    }
+  }
+
+  function sendChat(overrideText) {
+    const text = String(overrideText ?? chatText).trim();
+    if (!text) return;
+    if (aiBusy) {
+      enqueueChat(text);
+      return;
+    }
+    dispatchChat(text, { source: overrideText === undefined ? 'input' : 'quick' });
   }
 
   function askPrompt(prompt) {
@@ -4147,6 +4372,11 @@ function App() {
   }
 
   function stopChat() {
+    // Stopping should also clear queued messages so they don't auto-send
+    // after an intentional stop.
+    queuedChatsRef.current = [];
+    setQueuedChats([]);
+    skipQueueDrainRef.current = true;
     persistActiveGoalRecord(null);
     setActiveGoal(null);
     aiAbortRef.current?.abort();
@@ -4156,7 +4386,10 @@ function App() {
     // Starting a new conversation should also stop a long-running reply or goal.
     persistActiveGoalRecord(null);
     setActiveGoal(null);
-    if (aiBusy) aiAbortRef.current?.abort();
+    if (aiBusy) {
+      skipQueueDrainRef.current = true;
+      aiAbortRef.current?.abort();
+    }
     // Drop the remembered conversation first, otherwise the restore effect
     // below immediately reopens it and the New chat button appears dead.
     try {
@@ -4164,6 +4397,8 @@ function App() {
     } catch {
       // localStorage may be unavailable
     }
+    queuedChatsRef.current = [];
+    setQueuedChats([]);
     setChat([]);
     setActiveChatId('');
     setPendingAction(null);
@@ -4484,12 +4719,7 @@ function App() {
   // (user present, member not yet checked) show a neutral connecting state
   // so no academy data can flash before authorization completes.
   if (backend && authState.user && !authState.member && !passwordRecovery) {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy="true">
-        <span className="sr-only">Checking your access…</span>
-        <PageSkeleton cards={2} rows={5} />
-      </div>
-    );
+    return <AppShellSkeleton />;
   }
 
   if (backend && (!authState.user || !isAuthorizedMember) && !passwordRecovery) {
@@ -4556,48 +4786,32 @@ function App() {
     );
   }
 
-  // Database-only loading gate: when the shared database is connected, wait
-  // for the shared copy before showing the workspace, so the seed data is
-  // never presented as the academy. If the copy cannot be loaded, say so
-  // clearly and offer Retry now / Sign out instead of a working-looking app.
+  // Database-only loading gate: wait for shared copy before showing workspace.
   if (backend && authState.user && (!cloudLoaded || !cloudWritable)) {
+    if (!cloudLoaded) {
+      return <AppShellSkeleton />;
+    }
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy={!cloudLoaded}>
-        {!cloudLoaded ? (
-          <>
-            <span className="sr-only">Loading the shared academy data…</span>
-            <PageSkeleton cards={2} rows={5} />
-          </>
-        ) : (
-          <>
-            <span className="sr-only">The shared database could not be reached.</span>
-            <div className="rounded-xl border border-danger/30 bg-white p-5">
-              <b className="block text-sm font-semibold text-danger">
-                Could not load the shared academy data
-              </b>
-              <p className="mt-1 text-xs leading-relaxed text-muted">
-                {cloudError || 'Check the internet connection and try again.'} Nothing was changed,
-                and it will retry automatically.
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={retryCloudNow}
-                  className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white"
-                >
-                  Retry now
-                </button>
-                <button
-                  type="button"
-                  onClick={() => backend?.auth.signOut()}
-                  className="rounded-lg border border-line bg-white px-3 py-1.5 text-[11px] font-semibold text-ink"
-                >
-                  Sign out
-                </button>
-              </div>
-            </div>
-          </>
-        )}
+      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy="false">
+        <span className="sr-only">The shared database could not be reached.</span>
+        <div className="rounded-xl border border-danger/30 bg-white p-5">
+          <b className="block text-sm font-semibold text-danger">Could not load the shared academy data</b>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {cloudError || 'Check the internet connection and try again.'} Nothing was changed, and it will retry automatically.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={retryCloudNow} className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white">
+              Retry now
+            </button>
+            <button
+              type="button"
+              onClick={() => backend?.auth.signOut()}
+              className="rounded-lg border border-line bg-white px-3 py-1.5 text-[11px] font-semibold text-ink"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -4618,194 +4832,39 @@ function App() {
         onChange={(e) => handleImportFile(e.target.files?.[0])}
       />
 
-      {/* Sidebar */}
-      <aside
-        id="primary-navigation"
-        className={`fixed inset-y-0 left-0 z-30 flex h-[100dvh] w-60 flex-col overscroll-none border-r border-line bg-white px-3.5 pb-3 pt-4 transition-transform duration-200 lg:translate-x-0 ${
-          mobileMenu ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
-        }`}
-      >
-        <div className="mb-5 flex items-center gap-3 px-2">
-          <img src="/Hedayat-favicon.png" alt="SYB Hedayat" className="size-9 shrink-0 rounded-xl object-contain" />
-          <div className="min-w-0">
-            <strong className="block break-words font-display text-sm font-bold text-ink">
-              SYB Hedayat
-            </strong>
-            <span className="block text-[9px] font-bold tracking-[1.6px] text-muted">
-              ACADEMY DESK
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenu(false)}
-            className="ml-auto grid size-8 place-items-center rounded-lg text-muted hover:bg-pale hover:text-ink lg:hidden"
-            aria-label="Close menu"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <nav aria-label="Main navigation" className="min-h-0 flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain [scrollbar-width:none]">
-          {nav
-            .map(([section, items]) => [
-              section,
-              items.filter(([label]) => canMemberViewPage(member, label, hasCloudAuth)),
-            ])
-            .filter(([, items]) => items.length > 0)
-            .map(([section, items]) => (
-            <div key={section}>
-              <div className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-muted">
-                {section}
-              </div>
-              <div className="space-y-0.5">
-                {items.map(([label, Icon]) => {
-                  const active = page === label;
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => go(label)}
-                      aria-current={active ? 'page' : undefined}
-                      className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium transition ${
-                        active
-                          ? 'bg-mint font-bold text-brand'
-                          : 'text-ink/75 hover:bg-pale hover:text-ink'
-                      }`}
-                    >
-                      <Icon size={16} className={active ? 'text-brand' : 'text-muted'} />
-                      <span className="min-w-0 flex-1 break-words">{label}</span>
-                      {label === 'Enrollment Intake' && (data.intake || []).length > 0 && (
-                        <span className="rounded-full bg-pale px-2 py-0.5 text-[10px] font-bold text-muted">
-                          {(data.intake || []).length}
-                        </span>
-                      )}
-                      {label === 'Attendance' && pendingCount > 0 && (
-                        <span className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold">
-                          {pendingCount}
-                        </span>
-                      )}
-                      {label === 'Tasks' && openTasksCount > 0 && (
-                        <span className="rounded-full bg-mint px-2 py-0.5 text-[10px] font-bold text-brand">
-                          {openTasksCount}
-                        </span>
-                      )}
-                      {label === 'Events' && todayEventsCount > 0 && (
-                        <span className="rounded-full bg-[#edf2f2] px-2 py-0.5 text-[10px] font-bold text-brand-2">
-                          {todayEventsCount}
-                        </span>
-                      )}
-                      {label === 'Issues' && scheduleConflicts.length > 0 && (
-                        <span className="rounded-full bg-danger/10 px-2 py-0.5 text-[10px] font-bold text-danger">
-                          {scheduleConflicts.length}
-                        </span>
-                      )}
-                      {label === 'Follow-ups' && followUpPipeline.counts.total > 0 && (
-                        <span className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold">
-                          {followUpPipeline.counts.total}
-                        </span>
-                      )}
-                      {label === 'Demos' && pendingDemosCount > 0 && (
-                        <span
-                          className="rounded-full bg-[#f8f1e5] px-2 py-0.5 text-[10px] font-bold text-gold"
-                          title={`${pendingDemosCount} demo(s) need teacher or outcome update`}
-                        >
-                          {pendingDemosCount}
-                        </span>
-                      )}
-                      {label === 'Courses' && (
-                        <span className="rounded-full bg-pale px-2 py-0.5 text-[10px] font-bold text-muted">
-                          {mergedCourses.totalCount}
-                        </span>
-                      )}
-                      {label === 'Lead Messages' && newLeadsCount > 0 && (
-                        <span
-                          className="rounded-full bg-mint px-2 py-0.5 text-[10px] font-bold text-brand"
-                          title={`${newLeadsCount} new lead(s) waiting for a first WhatsApp message`}
-                        >
-                          {newLeadsCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        <div className="mt-3 shrink-0 space-y-2.5 pt-2">
-          <div className="flex items-center gap-2.5 rounded-xl border border-line bg-pale p-2.5">
-            <div
-              className={`size-2 shrink-0 rounded-full ${
-                sync === 'All changes saved'
-                  ? 'bg-[#3b8063] ring-4 ring-mint'
-                  : sync === 'Could not save'
-                    ? 'bg-danger ring-4 ring-danger/15'
-                    : 'bg-gold ring-4 ring-[#f8f1e5]'
-              }`}
-            />
-            <div className="min-w-0 flex-1">
-              <b className="block break-words text-[11px] font-semibold text-ink">{sync}</b>
-              <span className="block break-words text-[10px] text-muted">
-                {pendingSaves > 0
-                  ? `${pendingSaves} change(s) saving…`
-                  : sync === 'All changes saved'
-                    ? lastSyncAt
-                      ? `Connected online · synced ${new Date(lastSyncAt).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' })}`
-                      : 'Connected online'
-                    : 'Saved on this device'}
-              </span>
-            </div>
-            <button
-              type="button"
-              title="Recent changes (undo history)"
-              aria-label="Recent changes (undo history)"
-              onClick={() => setHistoryOpen(true)}
-              className="grid size-7 shrink-0 place-items-center rounded-lg text-muted hover:bg-mint hover:text-brand"
-            >
-              <History size={14} />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2.5 border-t border-line px-1 pt-2.5">
-            <div className="grid size-8 shrink-0 place-items-center rounded-full bg-mint text-xs font-bold text-brand">
-              {userDisplayName[0]?.toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <b className="block break-words text-xs font-semibold text-ink">{userDisplayName}</b>
-              <span className="block break-all text-[10px] text-muted">
-                {authState.user?.email || 'Administrator'}
-              </span>
-            </div>
-            {authState.user ? (
-              <button
-                type="button"
-                title="Sign out"
-                onClick={() => backend?.auth.signOut()}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-pale hover:text-danger"
-              >
-                <LogOut size={15} />
-              </button>
-            ) : backend ? (
-              <button
-                type="button"
-                title="Sign in"
-                onClick={enterLogin}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-pale hover:text-brand"
-              >
-                <LogIn size={15} />
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </aside>
-
-      {mobileMenu && (
-        <div
-          className="fixed inset-0 z-20 touch-none bg-ink/30 backdrop-blur-[1px] lg:hidden"
-          onClick={() => setMobileMenu(false)}
+      {/* Memoized Sidebar — only re-renders when its own props change, not on every data save */}
+      <Suspense fallback={<SidebarSkeleton />}>
+        <Sidebar
+          nav={nav}
+          page={page}
+          go={go}
+          counts={{
+            pendingCount,
+            openTasksCount,
+            todayEventsCount,
+            scheduleConflicts: scheduleConflicts.length,
+            followUpTotal: followUpPipeline.counts.total,
+            pendingDemosCount,
+            newLeadsCount,
+            intakeCount: (data.intake || []).length,
+            coursesCount: mergedCourses.totalCount,
+          }}
+          coursesCount={mergedCourses.totalCount}
+          member={member}
+          sync={sync}
+          lastSyncAt={lastSyncAt}
+          pendingSaves={pendingSaves}
+          userDisplayName={userDisplayName}
+          email={authState.user?.email || 'Administrator'}
+          authUser={authState.user}
+          backend={backend}
+          mobileMenu={mobileMenu}
+          setMobileMenu={setMobileMenu}
+          setHistoryOpen={setHistoryOpen}
+          enterLogin={enterLogin}
+          canViewPage={canViewPage}
         />
-      )}
+      </Suspense>
 
       {/* Main Content */}
       <main className="min-h-screen lg:ml-60">
@@ -5084,18 +5143,6 @@ function App() {
 
         {/* Active Page Body */}
         <div className="mx-auto max-w-[1440px] px-4 pb-32 pt-5 sm:px-7 sm:pt-7 lg:pb-24">
-          {/* Login-only access: no preview banner — signed-out visitors only
-              ever see the login screen, never the app shell. */}
-
-          <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
-          <Suspense
-            fallback={
-              <div aria-busy="true">
-                <span className="sr-only">Loading page…</span>
-                <PageSkeleton cards={2} rows={6} />
-              </div>
-            }
-          >
           <SyncStatusBanner
             backendAvailable={Boolean(backend)}
             authReady={authState.ready}
@@ -5105,13 +5152,23 @@ function App() {
             onRetry={retryCloudNow}
             onDownloadLocal={() => downloadAcademyBackup(data, 'device-copy')}
           />
-          <PageIssueBanner
-            page={page}
-            issues={pageIssues}
-            canEdit={canEdit}
-            onRunAction={handleRunIssueAction}
-            askPrompt={askPrompt}
-          />
+
+          <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
+            <Suspense
+              fallback={
+                <div aria-busy="true">
+                  <span className="sr-only">Loading page…</span>
+                  <PageSkeleton cards={3} rows={7} cols={5} />
+                </div>
+              }
+            >
+              <PageIssueBanner
+                page={page}
+                issues={pageIssues}
+                canEdit={canEdit}
+                onRunAction={handleRunIssueAction}
+                askPrompt={askPrompt}
+              />
 
           {page === 'Dashboard' && (
             <OverviewPage
@@ -5131,6 +5188,10 @@ function App() {
             />
           )}
 
+          {page === 'Quick Copy' && (
+            <QuickCopyHubPage data={data} onNotify={setToast} askPrompt={askPrompt} />
+          )}
+
           {page === 'Tasks' && (
             <TasksPage
               data={data}
@@ -5145,6 +5206,7 @@ function App() {
               onDeleteTask={(row) => handleDeleteRecord('tasks', row)}
               onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
+              onNotify={setToast}
             />
           )}
 
@@ -5159,6 +5221,9 @@ function App() {
               onDeleteEvent={(row) => handleDeleteRecord('events', row)}
               onOpenQuickView={handleOpenQuickView}
               askPrompt={askPrompt}
+              onNotify={setToast}
+              onImportTable={openSpreadsheetImport}
+              onExportRows={(table, rows, format) => exportRows(table, rows, format)}
             />
           )}
 
@@ -5174,8 +5239,9 @@ function App() {
               onDeleteSlot={(slot) => handleDeleteRecord('slots', slot)}
               onOpenQuickView={handleOpenQuickView}
               exportTable={(t) => exportRows(t, data[t])}
-              fileRef={fileRef}
+              fileRef={{ current: { click: () => openSpreadsheetImport('slots') } }}
               askPrompt={askPrompt}
+              onNotify={setToast}
             />
           )}
 
@@ -5194,6 +5260,7 @@ function App() {
               onOpenQuickView={handleOpenQuickView}
               setModal={setModal}
               askPrompt={askPrompt}
+              onNotify={setToast}
             />
           )}
 
@@ -5517,6 +5584,10 @@ function App() {
           activeConversationId={activeChatId}
           onOpenConversation={openConversation}
           onDeleteConversation={deleteConversation}
+          queuedMessages={queuedChats}
+          onRemoveQueued={removeQueuedChat}
+          onEditQueued={editQueuedChat}
+          onSendQueuedNow={sendQueuedChatNow}
           member={member}
           isAdmin={canSeeAllHistories}
         canApplyActions={canEdit}
@@ -5578,11 +5649,11 @@ function App() {
         <ImportModal
           modal={modal}
           data={data}
-          onImportDone={(table, nextRows, count) => {
+          onImportDone={(table, nextRows, count, skipped = 0) => {
             if (!guardEdit()) return;
             setData((prev) => hydrateAndRepairData({ ...prev, [table]: nextRows }));
             setModal(null);
-            setToast(`${count} ${TABLES[table].title.toLowerCase()} imported`);
+            setToast(`${count} ${TABLES[table].title.toLowerCase()} imported${skipped ? ` · ${skipped} incomplete row${skipped === 1 ? '' : 's'} skipped` : ''}`);
           }}
           onClose={() => setModal(null)}
         />

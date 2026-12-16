@@ -71,21 +71,24 @@ export function CardHeader({ title, sub, action, className = '' }) {
   );
 }
 
-export function PageHeader({ eyebrow, title, sub, action }) {
+export function PageHeader({ eyebrow, title, sub, action, primaryAction }) {
   return (
-    <div className="mb-5 flex min-w-0 flex-col gap-3 sm:mb-6 2xl:flex-row 2xl:items-start 2xl:justify-between">
-      <div className="min-w-0 flex-1">
-        {eyebrow && (
-          <div className="break-words text-[11px] font-bold uppercase tracking-widest text-muted">
-            {eyebrow}
-          </div>
-        )}
-        <h1 className="mt-1 break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[26px]">
-          {title}
-        </h1>
-        {sub && <p className="mt-1 max-w-3xl break-words text-xs leading-relaxed text-muted sm:text-[13px]">{sub}</p>}
+    <div className="mb-5 flex min-w-0 flex-col gap-3 sm:mb-6">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 flex-1">
+          {eyebrow && (
+            <div className="break-words text-[11px] font-bold uppercase tracking-widest text-muted">
+              {eyebrow}
+            </div>
+          )}
+          <h1 className="mt-1 break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[26px]">
+            {title}
+          </h1>
+          {sub && <p className="mt-1 max-w-3xl break-words text-xs leading-relaxed text-muted sm:text-[13px]">{sub}</p>}
+        </div>
+        {primaryAction && <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 self-end sm:self-auto">{primaryAction}</div>}
       </div>
-      {action && <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 2xl:w-auto 2xl:justify-end">{action}</div>}
+      {action && <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2">{action}</div>}
     </div>
   );
 }
@@ -228,18 +231,32 @@ export function ModalShell({ eyebrow, title, sub, onClose, maxWidth = 'max-w-[58
   const dialogId = React.useId();
   const dialogRef = useRef(null);
   const closeRef = useRef(null);
+  // Stable refs: parents pass inline `onClose={() => ...}` closures that
+  // change identity on every render (every keystroke in a form). The lock
+  // effect and the modal effect below must NOT re-run on those renders —
+  // re-running useBodyScrollLock unlocks/relocks the body (scroll jump),
+  // and re-running the modal effect re-focuses the close button, which
+  // steals focus from whichever input the user is typing in (typing one
+  // letter then getting kicked out of the field).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useBodyScrollLock(true);
 
   useEffect(() => {
     const token = Symbol('modal');
     modalStack = [...modalStack, token];
     openModalCount += 1;
-    closeRef.current?.focus();
+    // Focus the close button once on open (so Escape/Tab trapping works
+    // from a known element), then leave focus alone — this effect must
+    // not steal it back on re-renders while the user types.
+    if (!document.activeElement || document.activeElement === document.body) {
+      closeRef.current?.focus();
+    }
     const onKey = (e) => {
       if (modalStack[modalStack.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -268,7 +285,11 @@ export function ModalShell({ eyebrow, title, sub, onClose, maxWidth = 'max-w-[58
       openModalCount = Math.max(0, openModalCount - 1);
       window.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+    // Runs once per mount on purpose (empty deps): re-running on parent
+    // re-renders would re-push the stack token and re-focus the close
+    // button, kicking the user out of the input they are typing in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div
@@ -643,67 +664,208 @@ export function ToastStack({ toasts = [], onDismiss, onUndo, onRetry }) {
   );
 }
 
+/* ── Skeleton primitives ─────────────────────────────────────────────── */
+function ShimmerLine({ className = '', width, height = 'h-3.5' }) {
+  return (
+    <div
+      className={`${height} syb-shimmer rounded ${className}`}
+      style={width ? { width } : undefined}
+    />
+  );
+}
+
+/* ── Table skeleton: looks like real table with header + rows */
 export function TableSkeleton({ rows = 6, cols = 5 }) {
   return (
-    <div className="space-y-2 p-4" aria-hidden="true">
-      {Array.from({ length: rows }).map((_, r) => (
-        <div key={r} className="flex items-center gap-3">
-          {Array.from({ length: cols }).map((__, c) => (
-            <div
-              key={c}
-              className="h-3.5 animate-pulse rounded bg-pale"
-              style={{ flex: c === 0 ? 1.6 : 1 }}
-            />
-          ))}
-        </div>
-      ))}
+    <div className="overflow-hidden rounded-xl border border-line bg-white" aria-busy="true" aria-label="Loading">
+      <span className="sr-only">Loading table…</span>
+      <div className="flex gap-3 border-b border-line bg-pale/60 px-4 py-3">
+        {Array.from({ length: cols }).map((_, c) => (
+          <div key={c} className="syb-shimmer h-3 rounded" style={{ flex: c === 0 ? 1.6 : 1 }} />
+        ))}
+      </div>
+      <div className="divide-y divide-line/60">
+        {Array.from({ length: rows }).map((_, r) => (
+          <div key={r} className="flex items-center gap-3 px-4 py-3.5">
+            {Array.from({ length: cols }).map((__, c) => (
+              <div
+                key={c}
+                className="syb-shimmer h-3.5 rounded"
+                style={{
+                  flex: c === 0 ? 1.6 : 1,
+                  opacity: c === 0 ? 1 : 0.7 - c * 0.06,
+                  animationDelay: `${r * 60 + c * 25}ms`,
+                }}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
-export function CardSkeleton({ lines = 4 }) {
+export function CardSkeleton({ lines = 4, className = '' }) {
   return (
-    <div className="space-y-2.5 rounded-xl border border-line bg-white p-4" aria-hidden="true">
-      {Array.from({ length: lines }).map((_, i) => (
-        <div
-          key={i}
-          className="h-3.5 animate-pulse rounded bg-pale"
-          style={{ width: `${92 - i * 9}%` }}
-        />
-      ))}
+    <div className={`space-y-3 rounded-xl border border-line bg-white p-4 ${className}`} aria-busy="true" aria-hidden="true">
+      <div className="flex items-center gap-2.5">
+        <div className="syb-shimmer size-8 rounded-lg" />
+        <div className="syb-shimmer h-3.5 w-24 rounded" />
+      </div>
+      <div className="space-y-2.5">
+        {Array.from({ length: lines }).map((_, i) => (
+          <div
+            key={i}
+            className="syb-shimmer h-3 rounded"
+            style={{ width: `${88 - i * 7}%`, animationDelay: `${i * 70}ms` }}
+          />
+        ))}
+      </div>
     </div>
   );
 }
 
 export function ListSkeleton({ rows = 5, avatar = true }) {
   return (
-    <div className="divide-y divide-line/60" aria-hidden="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="flex items-center gap-3 px-4 py-3">
-          {avatar && <div className="size-9 shrink-0 animate-pulse rounded-full bg-pale" />}
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="h-3 w-1/3 animate-pulse rounded bg-pale" />
-            <div className="h-3 w-2/3 animate-pulse rounded bg-pale" />
+    <div className="overflow-hidden rounded-xl border border-line bg-white" aria-busy="true" aria-label="Loading list">
+      <span className="sr-only">Loading list…</span>
+      <div className="divide-y divide-line/60">
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 px-4 py-3.5">
+            {avatar && <div className="syb-shimmer size-9 shrink-0 rounded-full" style={{ animationDelay: `${i * 50}ms` }} />}
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="syb-shimmer h-3 w-[42%] rounded" style={{ animationDelay: `${i * 50}ms` }} />
+              <div className="syb-shimmer h-3 w-[68%] rounded opacity-70" style={{ animationDelay: `${i * 50 + 30}ms` }} />
+            </div>
+            <div className="syb-shimmer h-6 w-12 rounded-full opacity-60" />
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
-export function PageSkeleton({ cards = 2, rows = 5 }) {
+/* Shows header + stat cards + table — used for page Suspense fallback */
+export function PageSkeleton({ cards = 3, rows = 6, cols = 5 }) {
   return (
-    <div className="space-y-4" aria-hidden="true">
-      <div className="h-6 w-52 animate-pulse rounded bg-pale" />
+    <div className="space-y-5 animate-[syb-fadeIn_0.25s_ease]" aria-busy="true" aria-label="Loading page">
+      <span className="sr-only">Loading page…</span>
+      {/* Header */}
+      <div className="space-y-2.5">
+        <div className="syb-shimmer h-4 w-32 rounded" />
+        <div className="syb-shimmer h-7 w-[280px] rounded-lg" />
+        <div className="syb-shimmer h-3 w-[360px] max-w-full rounded opacity-60" />
+      </div>
       {cards > 0 && (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: cards }).map((_, i) => (
             <CardSkeleton key={i} lines={3} />
           ))}
         </div>
       )}
-      <div className="rounded-xl border border-line bg-white">
-        <TableSkeleton rows={rows} cols={4} />
+      <TableSkeleton rows={rows} cols={cols} />
+    </div>
+  );
+}
+
+/* ── Sidebar skeleton: matches real sidebar layout so no layout shift */
+export function SidebarSkeleton() {
+  return (
+    <aside className="fixed inset-y-0 left-0 z-30 flex h-[100dvh] w-60 flex-col border-r border-line bg-white px-3.5 pb-3 pt-4">
+      <span className="sr-only">Loading menu…</span>
+      <div className="mb-6 flex items-center gap-3 px-2">
+        <div className="syb-shimmer size-9 rounded-xl" />
+        <div className="space-y-1.5">
+          <div className="syb-shimmer h-3 w-20 rounded" />
+          <div className="syb-shimmer h-2 w-16 rounded opacity-60" />
+        </div>
+      </div>
+      <div className="flex-1 space-y-6">
+        {Array.from({ length: 3 }).map((_, s) => (
+          <div key={s} className="space-y-2.5">
+            <div className="syb-shimmer mx-2.5 h-2.5 w-20 rounded opacity-50" />
+            <div className="space-y-1.5">
+              {Array.from({ length: s === 0 ? 5 : s === 1 ? 7 : 6 }).map((__, i) => (
+                <div key={i} className="flex items-center gap-2.5 px-2.5 py-2">
+                  <div className="syb-shimmer size-4 rounded" style={{ animationDelay: `${(s * 4 + i) * 40}ms` }} />
+                  <div className="syb-shimmer h-3 flex-1 rounded" style={{ animationDelay: `${(s * 4 + i) * 40 + 20}ms` }} />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 space-y-3 border-t border-line pt-3">
+        <div className="syb-shimmer h-12 rounded-xl" />
+        <div className="flex items-center gap-2.5 px-1">
+          <div className="syb-shimmer size-8 rounded-full" />
+          <div className="flex-1 space-y-1.5">
+            <div className="syb-shimmer h-3 w-20 rounded" />
+            <div className="syb-shimmer h-2 w-28 rounded opacity-60" />
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function TopBarSkeleton() {
+  return (
+    <header className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-line bg-white/95 px-4 backdrop-blur-xs sm:h-16 sm:px-7" aria-busy="true">
+      <span className="sr-only">Loading header…</span>
+      <div className="flex items-center gap-2.5">
+        <div className="syb-shimmer h-4 w-28 rounded lg:hidden" />
+        <div className="syb-shimmer h-4 w-36 rounded" />
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="syb-shimmer h-7 w-24 rounded-full" />
+        <div className="syb-shimmer h-8 w-20 rounded-full" />
+        <div className="syb-shimmer h-9 w-36 rounded-lg" />
+        <div className="syb-shimmer size-9 rounded-lg" />
+      </div>
+    </header>
+  );
+}
+
+/* Full app shell skeleton while auth/cloud loads */
+export function AppShellSkeleton() {
+  return (
+    <div className="min-h-screen bg-pale">
+      <span className="sr-only">Loading workspace…</span>
+      <SidebarSkeleton />
+      <div className="lg:ml-60">
+        <TopBarSkeleton />
+        <div className="mx-auto max-w-[1440px] px-4 pt-6 sm:px-7 sm:pt-7">
+          <PageSkeleton cards={3} rows={7} cols={5} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Inline content skeletons */
+export function StatCardsSkeleton({ count = 3 }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+      <span className="sr-only">Loading stats…</span>
+      {Array.from({ length: count }).map((_, i) => (
+        <CardSkeleton key={i} lines={2} />
+      ))}
+    </div>
+  );
+}
+
+export function ChatSkeleton() {
+  return (
+    <div className="space-y-3 p-4" aria-busy="true">
+      <span className="sr-only">Loading chat…</span>
+      <div className="syb-shimmer h-10 rounded-xl" />
+      <div className="space-y-2">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className={`flex gap-2 ${i % 2 ? 'justify-end' : ''}`}>
+            <div className={`syb-shimmer h-12 rounded-2xl ${i % 2 ? 'w-[65%] rounded-br-md' : 'w-[75%] rounded-bl-md'}`} />
+          </div>
+        ))}
       </div>
     </div>
   );

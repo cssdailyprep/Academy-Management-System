@@ -218,22 +218,27 @@ export function OverviewPage({
   return (
     <div className="space-y-5">
       {/* Hero Header */}
-      <div className="flex min-w-0 flex-col gap-3 2xl:flex-row 2xl:items-end 2xl:justify-between">
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-widest text-muted">
-            {dateLabel} · PKT · GMT+5
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-bold uppercase tracking-widest text-muted">
+              {dateLabel} · PKT · GMT+5
+            </div>
+            <h1 className="mt-1 break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[28px]">
+              {greeting}, {userName || 'Admin'} <span className="text-gold">✦</span>
+            </h1>
+            <p className="mt-1 text-xs text-muted sm:text-[13px]">
+              Your daily overview of classes, demos, tasks, and student attendance.
+            </p>
           </div>
-          <h1 className="mt-1 break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[28px]">
-            {greeting}, {userName || 'Admin'} <span className="text-gold">✦</span>
-          </h1>
-          <p className="mt-1 text-xs text-muted sm:text-[13px]">
-            Your daily overview of classes, demos, tasks, and student attendance.
-          </p>
+          <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 self-end sm:self-auto">
+            <Button variant="soft" onClick={() => askPrompt("Give me today's full academy briefing including urgent tasks and upcoming events")}>
+              <Sparkles size={15} /> Daily Summary
+            </Button>
+            {(can ? can('messaging') : canEdit) && <Button variant="primary" onClick={() => setModal({ type: 'quick-add' })}><Plus size={16} /> Add new</Button>}
+          </div>
         </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 2xl:w-auto 2xl:justify-end">
-          <Button variant="soft" onClick={() => askPrompt("Give me today's full academy briefing including urgent tasks and upcoming events")}>
-            <Sparkles size={15} /> Daily Summary
-          </Button>
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2">
           {onDailyWhatsAppSummary && (can ? can('messaging') : canEdit) && (
             <Button variant="secondary" onClick={() => onDailyWhatsAppSummary()}>
               <MessageCircle size={15} /> WhatsApp Summary
@@ -277,9 +282,6 @@ export function OverviewPage({
                 }
               >
                 <CalendarRange size={15} /> + Event
-              </Button>
-              <Button variant="primary" onClick={() => setModal({ type: 'quick-add' })}>
-                <Plus size={16} /> Add new
               </Button>
             </>
           )}
