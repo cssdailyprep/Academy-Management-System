@@ -710,6 +710,20 @@ export function hydrateAndRepairData(raw) {
     allDay: Boolean(ev.allDay),
   }));
 
+  // Self-heal demos that were marked Enrolled (for example from the demo form)
+  // while no matching student exists. Only paid/free demos are repaired here;
+  // unpaid ones are left to the payment gate on their next save so legacy
+  // rows are never mass-moved silently.
+  for (const demo of [...next.demos]) {
+    if (demo.enrollment !== 'Enrolled' || !isPaymentConfirmed(demo.payment)) continue;
+    const linked = findStudentForDemo(next.students, demo);
+    // Only a missing student or a Follow-up one is repaired; Enrolled,
+    // Paused and Withdrawn records keep their own status.
+    if (linked && linked.status !== 'Follow-up') continue;
+    const res = enrollDemoStudentToRoster(next, demo);
+    if (res.ok) Object.assign(next, res.data);
+  }
+
   // Keep intake rows synced with enrolled / follow-up student records before computing needsAttention
   next.intake = next.intake.map((row) => {
     const stu = next.students.find(
@@ -3591,6 +3605,34 @@ export function upsertRecord(data, table, record) {
       };
       return { ...updated, needsAttention: computeIntakeAttention(updated, next) };
     });
+
+    // A demo marked "Enrolled" must always match the Students roster. Editing
+    // the enrollment decision on the demo form used to flip the demo badge to
+    // Enrolled without ever creating the student. Paid/Free enrolls the
+    // student (with weekly class slots); an unpaid decision goes to Follow-ups
+    // through the same payment gate as the Enroll button.
+    if (saved.enrollment === 'Enrolled') {
+      const linkedStu = findStudentForDemo(next.students || [], saved);
+      const paidEnough =
+        isPaymentConfirmed(saved.payment) || isPaymentConfirmed(linkedStu?.payment);
+      // A student already on the roster (or deliberately Paused/Withdrawn) is
+      // never re-enrolled or demoted just because a demo was edited.
+      const handled = linkedStu && ['Enrolled', 'Paused', 'Withdrawn'].includes(linkedStu.status);
+      if (!handled) {
+        const res = paidEnough
+          ? enrollDemoStudentToRoster(next, saved)
+          : moveToFollowUp(next, { demoId: saved.id });
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: res.error || 'Could not sync this demo with the Students list.',
+          };
+        }
+        Object.assign(next, res.data);
+        saved = next.demos.find((d) => d.id === saved.id) || saved;
+        if (!paidEnough) movedToFollowUp = true;
+      }
+    }
   }
 
   if (table === 'leads') {
@@ -3683,6 +3725,14 @@ export function deleteRecordSynced(data, table, row) {
       z.type === 'Student' && (z.id === row.zoom || normalize(z.person) === sNorm)
         ? { ...z, person: '', status: 'Available' }
         : z
+    );
+    // A deleted student must not be resurrected on load by a demo that still
+    // says Enrolled: record the explicit decision on the linked demo instead.
+    next.demos = next.demos.map((d) =>
+      d.enrollment === 'Enrolled' &&
+      (d.sourceDemoId === row.id || (sNorm && normalize(d.name) === sNorm))
+        ? { ...d, enrollment: 'Not enrolled' }
+        : d
     );
   }
 
@@ -3942,11 +3992,90 @@ export function markAllPresentForDate(data, date, filterTeacher = '') {
   return { data: next, updatedCount: rows.length };
 }
 
+function findStudentForDemo(students, demo) {
+  if (!demo) return null;
+  return (
+    findStudentFor(students || [], demo.name) ||
+    (demo.id ? (students || []).find((s) => s.sourceDemoId === demo.id) : null) ||
+    null
+  );
+}
+
+// Creates or promotes the student for a demo that was decided as Enrolled and
+// patches the demo itself directly (never through upsertRecord), so callers can
+// run it from inside the demos branch without re-entering the demo sync.
+function enrollDemoStudentToRoster(data, demo, overrides = {}) {
+  const existingStu = findStudentForDemo(data.students || [], demo);
+  const effectivePayment =
+    overrides.payment ||
+    (isPaymentConfirmed(demo.payment)
+      ? demo.payment
+      : isPaymentConfirmed(existingStu?.payment)
+        ? existingStu.payment
+        : 'Pending');
+
+  const studentPayload = {
+    ...(existingStu ? { ...existingStu, _existing: existingStu.id } : {}),
+    name: overrides.name || demo.name,
+    course: overrides.course || demo.course || '',
+    teacher: overrides.teacher || demo.teacher || demo.backup1 || '',
+    joined: overrides.joined || existingStu?.joined || todayISO(),
+    status: 'Enrolled',
+    contact: overrides.contact || demo.contact || '',
+    whatsapp: overrides.whatsapp || demo.whatsapp || '',
+    email: overrides.email ?? demo.email ?? existingStu?.email ?? '',
+    days: overrides.days || demo.days || '',
+    plan: overrides.plan || demo.plan || existingStu?.plan || '',
+    time: overrides.time || demo.time || '',
+    payment: effectivePayment,
+    paymentAmount: overrides.paymentAmount || demo.paymentAmount || existingStu?.paymentAmount || '',
+    fee: overrides.fee || demo.fee || existingStu?.fee || feeForPlan(overrides.plan || demo.plan) || '',
+    relatedTo: overrides.relatedTo ?? demo.relatedTo ?? existingStu?.relatedTo ?? '',
+    relationType: overrides.relationType ?? demo.relationType ?? existingStu?.relationType ?? '',
+    studyTogether: overrides.studyTogether ?? demo.studyTogether ?? existingStu?.studyTogether ?? false,
+    relationNotes: overrides.relationNotes ?? demo.relationNotes ?? existingStu?.relationNotes ?? '',
+    sharedConfirmed: overrides.sharedConfirmed ?? demo.sharedConfirmed ?? existingStu?.sharedConfirmed ?? false,
+    sourceDemoId: demo.id,
+  };
+
+  const stuResult = upsertRecord(data, 'students', studentPayload);
+  if (!stuResult.ok) return stuResult;
+
+  const next = cloneData(stuResult.data);
+  next.demos = next.demos.map((d) =>
+    d.id !== demo.id
+      ? d
+      : {
+          ...d,
+          status: 'Successful',
+          enrollment: 'Enrolled',
+          payment: effectivePayment,
+          fee: studentPayload.fee || d.fee || '',
+          paymentAmount: studentPayload.paymentAmount || d.paymentAmount || '',
+          teacher: studentPayload.teacher || d.teacher,
+          plan: studentPayload.plan || d.plan || '',
+          days: studentPayload.days || d.days || '',
+          time: studentPayload.time || d.time || '',
+        }
+  );
+
+  // Auto-complete any demo follow-up task linked to this demo
+  const today = todayISO();
+  next.tasks = next.tasks.map((t) =>
+    t.linkedTable === 'demos' && t.linkedId === demo.id && t.status !== 'Done'
+      ? { ...t, status: 'Done', completedAt: today }
+      : t
+  );
+  syncEnrollmentAndDemoTasks(next, today);
+
+  return { ok: true, data: next, student: stuResult.record, movedToFollowUp: false };
+}
+
 export function enrollStudentFromDemo(data, demoId, overrides = {}) {
   const demo = (data?.demos || []).find((d) => d.id === demoId);
   if (!demo) return { ok: false, error: 'Demo record not found.' };
 
-  const existingStu = findStudentFor(data.students || [], demo.name);
+  const existingStu = findStudentForDemo(data.students || [], demo);
   const effectivePayment =
     overrides.payment ||
     (demo.payment === 'Paid' ? 'Paid' : demo.payment === 'Free' ? 'Free' : existingStu?.payment || 'Pending');
@@ -3972,56 +4101,7 @@ export function enrollStudentFromDemo(data, demoId, overrides = {}) {
     return { ok: true, data: res.data, student: res.student, movedToFollowUp: true };
   }
 
-  const studentPayload = {
-    ...(existingStu ? { ...existingStu, _existing: existingStu.id } : {}),
-    name: overrides.name || demo.name,
-    course: overrides.course || demo.course || '',
-    teacher: overrides.teacher || demo.teacher || demo.backup1 || '',
-    joined: overrides.joined || todayISO(),
-    status: 'Enrolled',
-    contact: overrides.contact || demo.contact || '',
-    whatsapp: overrides.whatsapp || demo.whatsapp || '',
-    email: overrides.email ?? demo.email ?? existingStu?.email ?? '',
-    days: overrides.days || demo.days || '',
-    plan: overrides.plan || demo.plan || existingStu?.plan || '',
-    time: overrides.time || demo.time || '',
-    payment: effectivePayment,
-    paymentAmount: overrides.paymentAmount || demo.paymentAmount || existingStu?.paymentAmount || '',
-    fee: overrides.fee || demo.fee || existingStu?.fee || feeForPlan(overrides.plan || demo.plan) || '',
-    relatedTo: overrides.relatedTo ?? demo.relatedTo ?? existingStu?.relatedTo ?? '',
-    relationType: overrides.relationType ?? demo.relationType ?? existingStu?.relationType ?? '',
-    studyTogether: overrides.studyTogether ?? demo.studyTogether ?? existingStu?.studyTogether ?? false,
-    relationNotes: overrides.relationNotes ?? demo.relationNotes ?? existingStu?.relationNotes ?? '',
-    sharedConfirmed: overrides.sharedConfirmed ?? demo.sharedConfirmed ?? existingStu?.sharedConfirmed ?? false,
-    sourceDemoId: demo.id,
-  };
-
-  const stuResult = upsertRecord(data, 'students', studentPayload);
-  if (!stuResult.ok) return stuResult;
-
-  const demoResult = upsertRecord(stuResult.data, 'demos', {
-    ...demo,
-    _existing: demo.id,
-    status: 'Successful',
-    enrollment: 'Enrolled',
-    payment: effectivePayment,
-    fee: studentPayload.fee || demo.fee || '',
-    paymentAmount: studentPayload.paymentAmount || demo.paymentAmount || '',
-    teacher: studentPayload.teacher || demo.teacher,
-  });
-  if (!demoResult.ok) return demoResult;
-
-  // Auto-complete any demo follow-up task linked to this demo
-  const next = cloneData(demoResult.data);
-  const today = todayISO();
-  next.tasks = next.tasks.map((t) =>
-    t.linkedTable === 'demos' && t.linkedId === demo.id && t.status !== 'Done'
-      ? { ...t, status: 'Done', completedAt: today }
-      : t
-  );
-  syncEnrollmentAndDemoTasks(next, today);
-
-  return { ok: true, data: next, student: stuResult.record, movedToFollowUp: false };
+  return enrollDemoStudentToRoster(data, demo, { ...overrides, payment: effectivePayment });
 }
 
 export function convertLeadToDemo(data, leadId, demoOverrides = {}) {
@@ -6099,6 +6179,11 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
   const unassignedDemos = activeDemos.filter(
     (d) => (!d.status || d.status === 'Scheduled') && !d.teacher
   );
+  const enrollmentMismatchDemos = activeDemos.filter((d) => {
+    if (d.enrollment !== 'Enrolled') return false;
+    const stu = findStudentForDemo(data.students || [], d);
+    return !(stu && stu.status === 'Enrolled');
+  });
   const openTasks = (data.tasks || []).filter((t) => t.status !== 'Done');
   const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < today);
   const reviewSlots = (data.slots || []).filter((sl) => sl.status === 'Review');
@@ -6337,6 +6422,18 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
           title: `${d.name} — demo has no confirmed teacher`,
           detail: `${d.date ? prettyDate(d.date) : 'Date TBD'}${d.time ? ` at ${timeLabel(d.time)}` : ''}${d.course ? ` · ${d.course}` : ''}.`,
           fixLabel: 'Assign Teacher',
+          action: { type: 'edit_record', table: 'demos', record: d },
+        });
+      }
+      for (const d of enrollmentMismatchDemos.slice(0, 3)) {
+        const stu = findStudentForDemo(data.students || [], d);
+        push({
+          id: `demo-enroll-${d.id}`,
+          severity: 'warning',
+          badge: 'Enrollment',
+          title: `${d.name} is marked Enrolled but ${stu ? `${stu.name} is ${stu.status}` : 'has no student record'}`,
+          detail: `${isPaymentConfirmed(d.payment) ? 'Payment confirmed' : `Payment ${d.payment || 'Pending'}`} · open the demo to finish enrollment or confirm the fee.`,
+          fixLabel: 'Open Demo',
           action: { type: 'edit_record', table: 'demos', record: d },
         });
       }
