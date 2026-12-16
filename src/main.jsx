@@ -1296,6 +1296,16 @@ function App() {
   };
   loadCloudRef.current = loadCloud;
 
+  const retryCloudNow = () => {
+    retryCountRef.current = 0;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    if (!cloudWritableRef.current) void loadCloud();
+    else void queueCloudSave(dataRef.current);
+  };
+
   // Database-only: academy data is NEVER persisted to localStorage. The
   // in-memory `data` state is a working view of the shared database row;
   // the debounced cloud save below is the single write path, and the
@@ -1478,6 +1488,21 @@ function App() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [sync]);
+
+  // Database-only: don't let a tab close silently drop a change that has not
+  // reached the shared database yet. The flush above runs first; this warning
+  // covers the remaining debounce/in-flight window.
+  useEffect(() => {
+    const onBeforeUnload = (event) => {
+      if (!cloudWritableRef.current || !authUserRef.current) return;
+      const base = cloudBaseRef.current;
+      if (base && deepEqual(dataRef.current, base.payload)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   // Toast auto-dismiss is handled inside <Toast/> (per-toast timers).
 
@@ -4531,6 +4556,52 @@ function App() {
     );
   }
 
+  // Database-only loading gate: when the shared database is connected, wait
+  // for the shared copy before showing the workspace, so the seed data is
+  // never presented as the academy. If the copy cannot be loaded, say so
+  // clearly and offer Retry now / Sign out instead of a working-looking app.
+  if (backend && authState.user && (!cloudLoaded || !cloudWritable)) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy={!cloudLoaded}>
+        {!cloudLoaded ? (
+          <>
+            <span className="sr-only">Loading the shared academy data…</span>
+            <PageSkeleton cards={2} rows={5} />
+          </>
+        ) : (
+          <>
+            <span className="sr-only">The shared database could not be reached.</span>
+            <div className="rounded-xl border border-danger/30 bg-white p-5">
+              <b className="block text-sm font-semibold text-danger">
+                Could not load the shared academy data
+              </b>
+              <p className="mt-1 text-xs leading-relaxed text-muted">
+                {cloudError || 'Check the internet connection and try again.'} Nothing was changed,
+                and it will retry automatically.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={retryCloudNow}
+                  className="rounded-lg bg-brand px-3 py-1.5 text-[11px] font-semibold text-white"
+                >
+                  Retry now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backend?.auth.signOut()}
+                  className="rounded-lg border border-line bg-white px-3 py-1.5 text-[11px] font-semibold text-ink"
+                >
+                  Sign out
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   const userDisplayName =
     authState.user?.user_metadata?.display_name ||
     authState.user?.email?.split('@')[0] ||
@@ -5031,11 +5102,7 @@ function App() {
             signedIn={Boolean(authState.user)}
             sync={sync}
             cloudError={cloudError}
-            onRetry={() => {
-              retryCountRef.current = 0;
-              if (!cloudWritableRef.current) void loadCloud();
-              else void queueCloudSave(dataRef.current);
-            }}
+            onRetry={retryCloudNow}
             onDownloadLocal={() => downloadAcademyBackup(data, 'device-copy')}
           />
           <PageIssueBanner
@@ -6058,4 +6125,3 @@ createRoot(document.getElementById('root')).render(
     <App />
   </ErrorBoundary>
 );
-
