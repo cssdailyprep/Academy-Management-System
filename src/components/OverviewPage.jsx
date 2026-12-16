@@ -376,8 +376,8 @@ export function OverviewPage({
                   <Badge status="Present">PKR {paidFees.toLocaleString('en-PK')}</Badge>
                 </div>
                 <p className="mt-2 break-words text-xs leading-relaxed text-muted">
-                  {paidStudentsCount} students Paid hain · {feePendingCount} enrolled students ki fee pending hai.
-                  Ye rakam records mein saved fee values se hai.
+                  {paidStudentsCount} students are Paid · {feePendingCount} enrolled students have a pending fee.
+                  This amount comes from the fee values saved in the records.
                 </p>
               </Card>
             )}
@@ -390,7 +390,7 @@ export function OverviewPage({
                 <div className="h-full rounded-full bg-gold transition-all duration-500" style={{ width: `${funnelPct}%` }} />
               </div>
               <p className="mt-2 break-words text-xs leading-relaxed text-muted">
-                {demoEnrolled} demos enrollment/Done tak gaye · kul {totalDemos} demos · leads: {convertedLeads}/{totalLeads} converted.
+                {demoEnrolled} demos reached enrollment/Done · {totalDemos} demos total · leads: {convertedLeads}/{totalLeads} converted.
               </p>
             </Card>
             <Card className="p-4">
@@ -407,8 +407,8 @@ export function OverviewPage({
         );
       })()}
 
-      {/* Teacher self-view: apni aaj ki classes sirf (Teacher role / teacher login).
-          Teacher match user display name / email local-part se hota hai. */}
+      {/* Teacher self-view: only their own classes for today (Teacher role / teacher login).
+          The teacher is matched by user display name or email local part. */}
       {member?.role === 'Teacher' && (() => {
         const myName = String(member?.name || userName || '').trim().toLowerCase();
         const emailLocal = String(member?.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim().toLowerCase();
@@ -421,10 +421,10 @@ export function OverviewPage({
         );
         return (
         <Card className="p-4">
-          <CardHeader title="My Classes Today" sub="Sirf aapki aaj ki classes — attendance yahan se mark karein ya Attendance kholein." />
+          <CardHeader title="My Classes Today" sub="Only your classes today — mark attendance here or open Attendance." />
           <div className="mt-3 space-y-2">
             {mine.length === 0 ? (
-              <p className="text-xs text-muted">Aapke naam par aaj koi class scheduled nahi mili. Agar naam match na ho raha ho to Attendance se tamam classes dekhein.</p>
+              <p className="text-xs text-muted">No class is scheduled under your name today. If your name is not matching, view all classes from Attendance.</p>
             ) : (
               mine
                 .slice(0, 20)

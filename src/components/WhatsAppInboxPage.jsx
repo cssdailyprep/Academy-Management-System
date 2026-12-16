@@ -298,7 +298,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
 
   const relink = async () => {
     if (!canControl) return;
-    if (!confirm('Import chats again? Aapko QR dobara scan karna hoga. Is ke baad WhatsApp se purani chats sync ho jayengi.')) return;
+    if (!confirm('Import chats again? You will need to scan the QR code again. After that, older WhatsApp chats will sync.')) return;
     setBusy('relink');
     try {
       const res = await fetch(api('/api/relink'), { method: 'POST' });
@@ -313,7 +313,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
   const openOfficialWeb = () => window.open('https://web.whatsapp.com', '_blank', 'noopener,noreferrer');
   const startCall = (kind) => {
     setTab('web');
-    onNotify?.(`${kind === 'video' ? 'Video' : 'Voice'} call: WhatsApp Web panel me chat kholein aur call button dabayein.`);
+    onNotify?.(`${kind === 'video' ? 'Video' : 'Voice'} call: open the chat in the WhatsApp Web panel and press the call button.`);
   };
 
   let lastDay = '';
@@ -406,7 +406,7 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
                   <Button variant="secondary" size="sm" onClick={relink} disabled={busy === 'relink'}>
                     {busy === 'relink' ? <LoaderCircle size={14} className="animate-spin" /> : <History size={14} />} Import chats
                   </Button>
-                  <p className="mt-1.5 text-[10px] text-muted">Purani chats laane ke liye QR dobara scan karna hota hai.</p>
+                  <p className="mt-1.5 text-[10px] text-muted">To import older chats, scan the QR code again.</p>
                 </div>
               )}
             </div>

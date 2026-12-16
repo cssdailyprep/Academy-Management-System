@@ -549,7 +549,7 @@ export function RecordDetail({
                 row.fee ? `Fee: PKR ${fmtFee ? fmtFee(row.fee) : row.fee}` : '',
               ]
                 .filter(Boolean)
-                .join(' · ') || 'Course, teacher aur fee details neeche fields mein hain.'}
+                .join(' · ') || 'Course, teacher and fee details are in the fields below.'}
             </p>
             {canFinance && (
               <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -577,7 +577,7 @@ export function RecordDetail({
                     teacherExcused: teacherSummary?.teacherExcused ?? '',
                     punctualityRate: teacherSummary?.punctualityRate ?? '',
                   },
-                  { periodLabel: 'Teacher detail se print' }
+                  { periodLabel: 'Printed from teacher details' }
                 )
               }
             >

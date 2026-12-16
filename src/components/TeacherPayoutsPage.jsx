@@ -268,9 +268,9 @@ export function TeacherPayoutsPage({ data, go, setModal, onExportReport, onOpenQ
               disabled={filteredRows.length === 0}
               onClick={() => {
                 if (filteredRows.length === 1) printPayoutSlip(filteredRows[0], { periodLabel });
-                else printPayoutSlip(filteredRows[0], { periodLabel: `${periodLabel} · pehli slip (${filteredRows.length} teachers list mein hain)` });
+                else printPayoutSlip(filteredRows[0], { periodLabel: `${periodLabel} · first slip (${filteredRows.length} teachers in the list)` });
               }}
-              title="Print payout slip (pehle filtered teacher ki; ek teacher chunein to usi ki slip)"
+              title="Print payout slip (first filtered teacher; select one teacher to print theirs)"
             >
               <Printer size={14} /> Print Slip
             </Button>

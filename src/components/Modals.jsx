@@ -759,19 +759,19 @@ export function RecordFormModal({ modal, data, onSave, onQuickMarkAttendance, on
                 const dup = phoneKey && values[key] ? findDuplicatePhoneOwner(data, values[key], values._existing || values.id || '') : null;
                 const hint =
                   dup
-                    ? `Ye number pehle se ${dup.name} (${dup.status || 'record'}) par hai — duplicate check karein`
+                    ? `This number already belongs to ${dup.name} (${dup.status || 'record'}) — please check for a duplicate`
                     : phoneKey
-                    ? 'WhatsApp number likhein — e.g. +92 300 1234567'
+                    ? 'Enter the WhatsApp number — e.g. +92 300 1234567'
                     : key === 'email' || key === 'personalEmail'
                       ? table === 'students'
-                        ? 'Enrolled student ke liye lazmi hai'
-                        : 'Optional — demo/follow-up par khali reh sakta hai'
+                        ? 'Required for an enrolled student'
+                        : 'Optional — can stay empty for a demo/follow-up'
                       : key === 'fee' || key === 'paymentAmount'
-                        ? 'PKR per month — plan select karne par auto bhar jata hai'
+                        ? 'PKR per month — fills automatically when a plan is selected'
                         : type === 'time'
                           ? 'Pakistan time (PKT) — e.g. 18:00'
                           : key === 'date'
-                            ? 'Class/demo ki date (PKT)'
+                            ? 'Class/demo date (PKT)'
                             : '';
                 return hint ? (
                   <span className={`mt-1 block text-[11px] font-normal ${dup ? 'font-semibold text-danger' : 'text-muted'}`}>{hint}</span>

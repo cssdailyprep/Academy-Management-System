@@ -482,7 +482,7 @@ export function AttendancePage({
               confirmMarkAll ? (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="text-xs font-semibold text-danger">
-                    {dayRows.length} classes present mark karein?
+                    Mark {dayRows.length} classes as present?
                   </span>
                   <Button
                     size="sm"
@@ -492,7 +492,7 @@ export function AttendancePage({
                       setConfirmMarkAll(false);
                     }}
                   >
-                    Haan, mark karein
+                    Yes, mark them
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setConfirmMarkAll(false)}>
                     Cancel

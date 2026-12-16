@@ -26,19 +26,19 @@ export function buildDailyWhatsAppSummary(data, today, labels = {}) {
   const lines = [
     `*SYB Hedayat — Daily Summary (${prettyDate(today)} PKT)*`,
     '',
-    `*Aaj ke Demos (${demos.length})*`,
+    `*Today's Demos (${demos.length})*`,
     ...(demos.length
       ? demos.map((d) => `- ${d.name}${d.teacher ? ` · ${d.teacher}` : ' · Teacher pending'}${timeOf(d) ? ` · ${timeOf(d)}` : ''}`)
-      : ['- Koi demo nahi hai aaj']),
+      : ['- No demos today']),
     '',
-    `*Aaj ki Classes (${sessions.length})*`,
+    `*Today's Classes (${sessions.length})*`,
     ...(sessions.length
       ? sessions.slice(0, 12).map((s) => {
           const who = s.name || s.studentName || s.student || 'Student';
           const st = s.studentMark ? `${s.studentMark}` : 'Pending mark';
           return `- ${who}${timeOf(s) ? ` · ${timeOf(s)}` : ''} · ${st}`;
         })
-      : ['- Koi class nahi hai aaj']),
+      : ['- No classes today']),
     '',
     `*Attendance pending: ${pendingAttendance.length}*`,
     `*Overdue tasks: ${overdueTasks.length}*`,

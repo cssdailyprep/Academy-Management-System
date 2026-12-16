@@ -1325,7 +1325,7 @@ export function RecordsPage({
                       onSendWhatsApp(
                         sel,
                         (t) =>
-                          `Assalamu Alaikum ${t.name},\n\nSYB Hedayat Academy ki taraf se ${kind}: aaj ki class/demo ki timing aur details academy desk se confirm kar lein. Koi sawal ho to yahin reply kar dein.\n\n— SYB Hedayat Academy Desk`,
+                          `Assalamu Alaikum ${t.name},\n\nGreetings from SYB Hedayat Academy — ${kind}: please confirm today's class/demo timing and details with the academy desk. If you have any questions, reply here.\n\n— SYB Hedayat Academy Desk`,
                         { onDone: () => setSelectedIds([]) }
                       );
                     }}
@@ -1757,7 +1757,7 @@ export function RecordsPage({
           <ModalShell
             eyebrow="CONFIRM DELETE"
             title={`Delete ${selectedIds.length} selected item${selectedIds.length === 1 ? '' : 's'}?`}
-            sub="Ye action foran apply ho jayega — Undo se wapas aa sakta hai."
+            sub="This action applies immediately — you can restore it with Undo."
             onClose={() => setConfirmBulkDelete(false)}
             footer={
               <>
@@ -1778,8 +1778,8 @@ export function RecordsPage({
             }
           >
             <p className="text-xs leading-relaxed text-muted">
-              Selected {cfg.singular.toLowerCase()}s permanently remove ho jayenge aur tamam linked views (schedule,
-              attendance, tasks) se bhi hat jayenge. Ghalti ho to toast mein Undo dabayein.
+              Selected {cfg.singular.toLowerCase()}s will be permanently removed and will also disappear
+              from all linked views (schedule, attendance, tasks). If this was a mistake, press Undo in the toast.
             </p>
           </ModalShell>
         )}

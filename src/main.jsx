@@ -4730,7 +4730,7 @@ function App() {
                   await navigator.clipboard.writeText(url);
                   setToast('Direct page link copied');
                 } catch {
-                  setToast('Could not copy the link — browser permission chahiye');
+                  setToast('Could not copy the link — browser permission is required');
                 }
               }}
               className="grid size-9 place-items-center rounded-lg text-muted transition hover:bg-pale hover:text-ink"
@@ -4816,7 +4816,7 @@ function App() {
           <ModalShell
             eyebrow="KEYBOARD SHORTCUTS"
             title="Keyboard shortcuts"
-            sub="Tez kaam ke liye ye keys istemal karein. ? dabayein to ye panel dobara band ho jayega."
+            sub="Use these keys to work faster. Press ? to close this panel again."
             onClose={() => setShortcutsOpen(false)}
             footer={
               <Button variant="primary" onClick={() => setShortcutsOpen(false)}>
@@ -4826,12 +4826,12 @@ function App() {
           >
             <div className="space-y-2 text-xs">
               {[
-                ['Ctrl / ⌘ + K', 'Search — student, teacher, demo, page kuch bhi'],
-                ['Ctrl / ⌘ + J', 'SYB Agent kholein / minimize karein'],
-                ['Alt + N', 'Quick Add kholein'],
-                ['?', 'Ye shortcuts panel'],
-                ['Esc', 'Search / panel band karein'],
-                ['↑ / ↓ + Enter', 'Search mein result select karke kholein'],
+                ['Ctrl / ⌘ + K', 'Search — student, teacher, demo, any page'],
+                ['Ctrl / ⌘ + J', 'Open / minimize the SYB Agent'],
+                ['Alt + N', 'Open Quick Add'],
+                ['?', 'This shortcuts panel'],
+                ['Esc', 'Close search / panel'],
+                ['↑ / ↓ + Enter', 'Select a search result and open it'],
               ].map(([keys, desc]) => (
                 <div key={keys} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-pale/60 px-3 py-2.5">
                   <kbd className="shrink-0 rounded border border-line bg-white px-2 py-0.5 text-[11px] font-bold text-ink">{keys}</kbd>
@@ -5464,7 +5464,7 @@ function App() {
         <ModalShell
           eyebrow="RECENT CHANGES"
           title="Recent changes"
-          sub="Har undoable change yahan save rehta hai — kisi par bhi Undo dabakar wapas laya ja sakta hai. Ye list sirf is session ke liye hai."
+          sub="Every undoable change is saved here — press Undo on any entry to restore it. This list covers the current session only."
           onClose={() => setHistoryOpen(false)}
           footer={
             <Button variant="primary" onClick={() => setHistoryOpen(false)}>
@@ -5473,7 +5473,7 @@ function App() {
           }
         >
           {undoHistory.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">Abhi koi change undo history mein nahi hai.</p>
+            <p className="py-6 text-center text-xs text-muted">No changes in the undo history yet.</p>
           ) : (
             <div className="space-y-2">
               {undoHistory.map((entry) => (

@@ -327,8 +327,8 @@ export function SettingsPage({
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-sm font-bold text-ink">Display</h2>
               <p className="mt-1 text-xs text-muted">
-                Sirf is device ke liye — records ya team par koi asar nahi. Dark mode abhi nahi hai;
-                ye sirf spacing aur text size badalta hai.
+                Applies to this device only — it does not affect records or the team. Dark mode is
+                not available yet; this only changes spacing and text size.
               </p>
             </div>
           </div>
@@ -338,7 +338,7 @@ export function SettingsPage({
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {[
                   ['comfortable', 'Comfortable'],
-                  ['compact', 'Compact (zyada rows)'],
+                  ['compact', 'Compact (more rows)'],
                 ].map(([value, label]) => {
                   const active = (uiPrefs?.density || 'comfortable') === value;
                   return (
@@ -403,8 +403,8 @@ export function SettingsPage({
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-sm font-bold text-ink">Sync &amp; Daily Summary</h2>
               <p className="mt-1 text-xs text-muted">
-                Database hi asal copy hai. Har change yahan se guzarta hai aur fail ho to wapas roll
-                back ho jata hai.
+                The database is the source of truth. Every change goes through it, and a failed
+                save is rolled back automatically.
               </p>
             </div>
           </div>
@@ -417,10 +417,10 @@ export function SettingsPage({
             </div>
             <div className="rounded-xl border border-line bg-pale px-3.5 py-2.5 text-muted">
               {pendingSaves > 0
-                ? `${pendingSaves} change(s) saving hain…`
+                ? `${pendingSaves} change(s) saving…`
                 : lastSyncAt
                   ? `Last synced: ${new Date(lastSyncAt).toLocaleString('en-PK', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })}`
-                  : 'Abhi tak is session mein sync nahi hua'}
+                  : 'Not synced yet in this session'}
               {authState?.user?.email ? (
                 <span className="mt-1 block break-all">Signed in as {authState.user.email}</span>
               ) : null}
@@ -434,9 +434,9 @@ export function SettingsPage({
               </Button>
             </div>
             <p className="text-[11px] leading-relaxed text-muted">
-              Daily summary mein aaj ke demos, classes, pending attendance, overdue tasks aur fee
-              pending students shamil hote hain. Automatic subah-bhejna abhi scheduler se nahi juda —
-              ye button roz ek click par tayyar text deta hai.
+              The daily summary includes today's demos, classes, pending attendance, overdue tasks
+              and students with a pending fee. Automatic morning sending is not connected to a
+              scheduler yet — this button gives you the ready text in one click every day.
             </p>
           </div>
         </Card>
