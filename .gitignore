@@ -14,3 +14,6 @@ services/whatsapp-bot/node_modules/
 
 # Wrangler local runtime state
 .wrangler/
+
+# Local academy data exports (personal data dumps)
+exports/

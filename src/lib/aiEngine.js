@@ -60,6 +60,7 @@ import { buildMeetingTopic, findZoomMeeting, resolveMeetingTarget } from './zoom
   getAutoOperationalTasks,
   getDaySessions,
   getFollowUpPipeline,
+  getMissingZoomAssignments,
   getOverdueSessions,
   getPagePendingIssues,
   getPendingAttendance,
@@ -255,6 +256,7 @@ export function aiDataSnapshot(data, context = {}) {
   const payoutAll = getTeacherPayoutReport(data);
   const catalog = getMergedCourseCatalog(data);
   const courseMetrics = getCourseMetricsMap(data, catalog.courses);
+  const missingZoomAccounts = getMissingZoomAssignments(data);
   const activeTeachersList = (data.teachers || []).filter((t) => !t.status || t.status === 'Active');
   const teacherWorkloads = cap(activeTeachersList, 50).map((t) => {
     const tNorm = normalize(t.name);
@@ -336,6 +338,8 @@ export function aiDataSnapshot(data, context = {}) {
       activeSlots: (data.slots || []).filter((s) => s.status === 'Active').length,
       reviewSlots: (data.slots || []).filter((s) => s.status === 'Review').length,
       availableZoom: (data.zoom || []).filter((z) => z.status === 'Available').length,
+      studentsWithoutZoom: missingZoomAccounts.students.length,
+      teachersWithoutZoom: missingZoomAccounts.teachers.length,
       openTasks: openTasks.length,
       urgentOrHighTasks: urgentTasks.length,
       overdueTasks: overdueTasks.length,
@@ -508,6 +512,18 @@ export function aiDataSnapshot(data, context = {}) {
     zoomIntegration: {
       configured: Boolean(context.zoomConfigured),
       account: context.zoomAccount || '',
+    },
+    // Everyone who still has no Zoom account email: Enrolled students and
+    // Active teachers. These people have no row in zoom[] above, so without
+    // this list they were invisible to the agent (and to Zoom Accounts).
+    // AUTO-ZOOM-STU-*/AUTO-ZOOM-TEA-* tasks stay open in Tasks until assigned.
+    missingZoomAccounts: {
+      students: cap(missingZoomAccounts.students, 60).map(
+        ({ id, name, teacher, course, plan }) => ({ id, name, teacher, course, plan })
+      ),
+      teachers: cap(missingZoomAccounts.teachers, 60).map(
+        ({ id, name, subjects, languages }) => ({ id, name, subjects, languages })
+      ),
     },
     zoomMeetings: cap(data.zoomMeetings, 40).map(
       ({ id, zoomId, topic, kind, demoId, studentId, studentName, teacher, date, time, duration, joinUrl, status, attendanceApplied, attendanceNote, hostedOutside, participants }) => ({
@@ -738,6 +754,7 @@ RESPONSE STYLE (CRITICAL):
 - HOVER PREVIEW & MODAL QUICK VIEW: Every student, demo, and teacher name across the app has a hover preview (age, course, teacher/backup teachers, timing, plan, payment, subjects) and clicking the name opens the full detail modal on the same page. The Demos list hides the ID under the student name (age shows instead when saved), has a sortable Course column, and Teacher 2 (backup2) appears only in the demo detail modal/hover preview — snapshot demos includes age, backup1/backup2/backup3, and teacherPreference so you can answer from it without opening anything. When the admin asks about a person's age/course/timing, answer directly from the snapshot fields.
 - TEACHER PAYOUT & PUNCTUALITY RULE: Teacher pay is strictly based on conducted regular and coverup classes (both student and teacher present, class conducted — never teacher attendance alone). Demos are tracked as unpaid and excluded from payable counts. Teacher attendance is tracked strictly for punctuality and progress records.
 - ZOOM ACCOUNTS RULE: When the admin pastes a Zoom account list, match every entry to the exact student/teacher name shown in the snapshot and prepare ONE assign_zoom_accounts action for the whole list (never one update per person). Existing accounts are updated, missing accounts are added automatically, and students/teachers get the email assigned. Never store, repeat, or ask for Zoom passwords. For 5 or more accounts, keep your visible reply to a brief 2-4 line summary (do not repeat every row in a large markdown table before the action block) so the action block completes cleanly.
+- MISSING ZOOM ACCOUNTS: Snapshot missingZoomAccounts lists every Enrolled student and Active teacher who still has NO Zoom account email assigned (they have no row in the Zoom Accounts list, which is why they used to be invisible there). When the admin asks whose Zoom account is missing, who still needs one, or asks you to assign accounts, answer from missingZoomAccounts and always name each student/teacher properly. Assign with assign_zoom_accounts using the exact email the admin provides (never invent an email), or update_record on that student's/teacher's zoom field. Open AUTO-ZOOM-STU-* / AUTO-ZOOM-TEA-* tasks in Tasks clear automatically once the account is assigned — never claim an account was assigned unless the action really applied it.
 - WHATSAPP BOT & BOOKINGS: The WhatsApp Bot page shows synced chats, recent messages, auto-reply on/off, and any demo bookings captured from WhatsApp chats that are waiting to be added. When the admin asks to add those WhatsApp bookings to Demos, use import_whatsapp_bookings. Never claim a WhatsApp booking was added unless that action (or the WhatsApp Bot page button) really added it.
 - ZOOM MEETINGS, LINKS & AUTO ATTENDANCE: Use create_zoom_meeting to create a real Zoom meeting for a demo or class; when the admin also asks to inform people, set sendLinks:true (or use send_zoom_links for an existing meeting). Always name the student and teacher properly. Attendance is auto-marked ONLY when both the teacher and the student join a SYB Zoom meeting for at least 5 minutes (snapshot zoomMeetings shows attendanceApplied/attendanceNote). If a class happened directly on the teacher's own Zoom call outside the system, there are no participants to verify - tell the admin to mark that attendance manually in Attendance. Never claim a Zoom meeting or link was created/sent unless the action was really applied.
 - STAFF ACCESS & ROLES: Current staff accounts and roles are in snapshot staffAccess. Supported roles are Admin (${ROLE_HELP.Admin}), Manager (${ROLE_HELP.Manager}), Attendance (${ROLE_HELP.Attendance}), Teacher (${ROLE_HELP.Teacher}), and Viewer (${ROLE_HELP.Viewer}). For Manager, Attendance and Teacher, individual capabilities (Attendance & Timetable, Leads/Demos/Follow-ups, Students & Courses, Teachers & Zoom, Fees & Teacher Payouts, Tasks/Events/WhatsApp, Delete Records, Backups & Imports) can also be toggled per staff member. Creating staff login accounts (with password or email invite), changing roles/permissions, or removing access is performed securely by an Admin on the Staff Access page — never claim you created or updated a staff login account yourself.

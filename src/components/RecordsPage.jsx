@@ -36,7 +36,12 @@ import {
   demoMatchesStatusFilter,
 } from '../lib/demoFilters.js';
 import { sortItems, toggleSortState } from '../lib/sorting.js';
-import { checkTeacherAvailability, getFollowUpPipeline, getTeacherStudentsAndClasses } from '../lib/syncEngine.js';
+import {
+  checkTeacherAvailability,
+  getFollowUpPipeline,
+  getMissingZoomAssignments,
+  getTeacherStudentsAndClasses,
+} from '../lib/syncEngine.js';
 import { usePermissions } from '../lib/permissions.js';
 import { RecordDetail } from './RecordDetail.jsx';
 import { EntityHover } from './EntityHover.jsx';
@@ -864,6 +869,18 @@ export function RecordsPage({
     [table, data]
   );
 
+  // Zoom Accounts: everyone who still needs a Zoom account email. These
+  // people have no row in the Zoom table below, so without this list they
+  // are invisible on this page (the matching AUTO-ZOOM-* tasks live in
+  // Tasks). Derived live via getMissingZoomAssignments, so assigning an
+  // account anywhere removes the person here immediately.
+  const missingZoom = useMemo(
+    () => (table === 'zoom' ? getMissingZoomAssignments(data) : null),
+    [table, data]
+  );
+  const canAssignStudentZoom = canEditTable ? canEditTable('students') : canEdit;
+  const canAssignTeacherZoom = canEditTable ? canEditTable('teachers') : canEdit;
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -932,6 +949,94 @@ export function RecordsPage({
           </>
         }
       />
+
+      {table === 'zoom' && missingZoom && missingZoom.students.length + missingZoom.teachers.length > 0 && (
+        <section
+          aria-label="Students and teachers who still need a Zoom account"
+          className="rounded-xl border border-gold/25 bg-[#fbf7ec] px-4 py-3.5 text-xs text-[#755d34]"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Video size={15} className="shrink-0 text-gold" />
+            <b className="font-display text-[13px] font-bold text-[#614a25]">
+              Needs a Zoom account ({missingZoom.students.length + missingZoom.teachers.length})
+            </b>
+          </div>
+          <p className="mt-1 break-words leading-relaxed">
+            These students and teachers have no Zoom account email assigned yet, so meeting links
+            and automatic attendance cannot match them. Assign an account to each one — the same
+            pending work also appears as tasks in <span className="font-semibold">Tasks</span>.
+          </p>
+
+          {missingZoom.teachers.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#614a25]">
+                <UserRound size={13} /> Teachers ({missingZoom.teachers.length})
+              </div>
+              <div className="space-y-1.5">
+                {missingZoom.teachers.map((tea) => (
+                  <div
+                    key={tea.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/20 bg-white/90 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <b className="break-words text-xs font-semibold text-ink">{tea.name}</b>
+                      <span className="break-words text-[11px] text-muted">
+                        {' '}
+                        · {tea.subjects || 'Subjects not set'}
+                        {tea.languages ? ` · ${tea.languages}` : ''}
+                      </span>
+                    </div>
+                    {canAssignTeacherZoom && !readOnly && (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        onClick={() => setModal({ type: 'record', table: 'teachers', record: tea })}
+                      >
+                        <Video size={13} /> Assign Zoom
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {missingZoom.students.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#614a25]">
+                <GraduationCap size={14} /> Students ({missingZoom.students.length})
+              </div>
+              <div className="space-y-1.5">
+                {missingZoom.students.map((stu) => (
+                  <div
+                    key={stu.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gold/20 bg-white/90 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <b className="break-words text-xs font-semibold text-ink">{stu.name}</b>
+                      <span className="break-words text-[11px] text-muted">
+                        {' '}
+                        · {stu.course || 'Course not set'}
+                        {stu.teacher ? ` · Teacher: ${stu.teacher}` : ' · No teacher yet'}
+                        {stu.plan ? ` · ${stu.plan}` : ''}
+                      </span>
+                    </div>
+                    {canAssignStudentZoom && !readOnly && (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        onClick={() => setModal({ type: 'record', table: 'students', record: stu })}
+                      >
+                        <Video size={13} /> Assign Zoom
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {table === 'students' && studentFollowUpPipeline && studentFollowUpPipeline.counts.total > 0 && go && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold/25 bg-[#fbf7ec] px-4 py-2.5 text-xs text-[#755d34]">

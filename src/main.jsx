@@ -689,6 +689,11 @@ class ErrorBoundary extends React.Component {
       if (this.state.retries < 2) {
         this.setState((s) => ({ error: null, retries: s.retries + 1 }));
       }
+    } else if (isChunkLoadError(error)) {
+      // Stale module URL (dev restart/HMR or a deploy under an open tab).
+      // A remount cannot fix it — the rejected lazy import stays cached —
+      // so reload once for fresh module URLs (guarded against loops).
+      reloadOnceForChunkError();
     }
   }
 
@@ -6076,3 +6081,4 @@ createRoot(document.getElementById('root')).render(
     <App />
   </ErrorBoundary>
 );
+

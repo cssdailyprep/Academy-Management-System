@@ -825,6 +825,40 @@ export function getStudentMissingEnrollmentFields(stu, data = {}) {
   };
 }
 
+// Enrolled students and Active teachers who still have no Zoom account.
+// A person counts as assigned when their profile carries a Zoom email OR a
+// Zoom Accounts row (Student/Teacher type) is registered under their exact
+// name — hydration links the field from such rows, but the name check keeps
+// this correct even before that link runs. Single source of truth for the
+// AUTO-ZOOM-* tasks, the Tasks reminders, the Zoom Accounts page banner and
+// its "Needs a Zoom account" section, so all four always agree.
+export function getMissingZoomAssignments(data) {
+  const zoomRows = Array.isArray(data?.zoom) ? data.zoom : [];
+  const hasZoomAccount = (person, type) => {
+    if (String(person?.zoom || '').trim()) return true;
+    const pNorm = normalize(person?.name);
+    if (!pNorm) return false;
+    return zoomRows.some(
+      (z) =>
+        normalize(z.type) === normalize(type) &&
+        pNorm &&
+        normalize(z.person) === pNorm &&
+        String(z.id || '').trim()
+    );
+  };
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+  return {
+    students: (data?.students || [])
+      .filter((s) => s.status === 'Enrolled' && !hasZoomAccount(s, 'Student'))
+      .sort(byName),
+    teachers: (data?.teachers || [])
+      .filter(
+        (t) => (!t.status || t.status === 'Active') && !hasZoomAccount(t, 'Teacher')
+      )
+      .sort(byName),
+  };
+}
+
 export function syncEnrollmentAndDemoTasks(next, refDate = todayISO()) {
   if (!next || !Array.isArray(next.tasks)) return next;
 
@@ -864,14 +898,20 @@ export function syncEnrollmentAndDemoTasks(next, refDate = todayISO()) {
     }
   };
 
+  const missingZoomNow = getMissingZoomAssignments(next);
+  const missingStuZoomIds = new Set(missingZoomNow.students.map((s) => s.id));
+  const missingTeaZoomIds = new Set(missingZoomNow.teachers.map((t) => t.id));
+
   for (const stu of next.students || []) {
     const payTaskId = `AUTO-PAY-${stu.id}`;
     const enrTaskId = `AUTO-ENR-${stu.id}`;
     const emailTaskId = `AUTO-EMAIL-${stu.id}`;
+    const zoomTaskId = `AUTO-ZOOM-STU-${stu.id}`;
     if (stu.status !== 'Enrolled') {
       resolveAutoTask(payTaskId);
       resolveAutoTask(enrTaskId);
       resolveAutoTask(emailTaskId);
+      resolveAutoTask(zoomTaskId);
       continue;
     }
 
@@ -915,6 +955,26 @@ export function syncEnrollmentAndDemoTasks(next, refDate = todayISO()) {
       resolveAutoTask(emailTaskId);
     }
 
+    if (missingStuZoomIds.has(stu.id)) {
+      const stuHasActiveSlot = (next.slots || []).some(
+        (sl) =>
+          sl.status === 'Active' &&
+          (sl.studentId === stu.id || normalize(sl.studentName) === normalize(stu.name))
+      );
+      upsertAutoTask(zoomTaskId, {
+        title: `Assign Zoom account to ${stu.name}`,
+        category: 'Zoom & Setup',
+        priority: stuHasActiveSlot ? 'High' : 'Medium',
+        linkedTable: 'students',
+        linkedId: stu.id,
+        linkedName: stu.name,
+        dueDate: stu.joined || refDate,
+        notes: `${stu.name} has no Zoom account email assigned yet. Add the Zoom account email on the student profile (or in Zoom Accounts) so class/demo meeting links and auto-attendance can match this student. This task stays open until an account is assigned.`,
+      });
+    } else {
+      resolveAutoTask(zoomTaskId);
+    }
+
     const otherMissing = check.missingFields.filter((f) => f !== 'Personal email');
     if (otherMissing.length > 0) {
       const checklist = otherMissing.map((label, idx) => ({
@@ -956,15 +1016,43 @@ export function syncEnrollmentAndDemoTasks(next, refDate = todayISO()) {
     }
   }
 
+  for (const tea of next.teachers || []) {
+    const zoomTaskId = `AUTO-ZOOM-TEA-${tea.id}`;
+    const isActiveTeacher = !tea.status || tea.status === 'Active';
+    if (isActiveTeacher && missingTeaZoomIds.has(tea.id)) {
+      const teaHasActiveSlot = (next.slots || []).some(
+        (sl) => sl.status === 'Active' && normalize(sl.teacher) === normalize(tea.name)
+      );
+      upsertAutoTask(zoomTaskId, {
+        title: `Assign Zoom account to ${tea.name}`,
+        category: 'Zoom & Setup',
+        priority: teaHasActiveSlot ? 'High' : 'Medium',
+        linkedTable: 'teachers',
+        linkedId: tea.id,
+        linkedName: tea.name,
+        dueDate: refDate,
+        notes: `${tea.name} has no Zoom account email assigned yet. Add the Zoom account email on the teacher profile (or in Zoom Accounts) so meeting links and auto-attendance can match this teacher. This task stays open until an account is assigned.`,
+      });
+    } else {
+      resolveAutoTask(zoomTaskId);
+    }
+  }
+
   // Resolve orphaned auto-tasks if linked student or demo was deleted
   const stuIdSet = new Set((next.students || []).map((s) => s.id));
   const demoIdSet = new Set((next.demos || []).map((d) => d.id));
+  const teaIdSet = new Set((next.teachers || []).map((t) => t.id));
   for (const t of next.tasks) {
     if (t.status === 'Done') continue;
     if (
-      (t.id.startsWith('AUTO-PAY-') || t.id.startsWith('AUTO-ENR-') || t.id.startsWith('AUTO-EMAIL-')) &&
+      (t.id.startsWith('AUTO-PAY-') ||
+        t.id.startsWith('AUTO-ENR-') ||
+        t.id.startsWith('AUTO-EMAIL-') ||
+        t.id.startsWith('AUTO-ZOOM-STU-')) &&
       !stuIdSet.has(t.linkedId)
     ) {
+      resolveAutoTask(t.id);
+    } else if (t.id.startsWith('AUTO-ZOOM-TEA-') && !teaIdSet.has(t.linkedId)) {
       resolveAutoTask(t.id);
     } else if (t.id.startsWith('AUTO-DEMO-STATUS-') && !demoIdSet.has(t.linkedId)) {
       resolveAutoTask(t.id);
@@ -2113,6 +2201,47 @@ export function getAutoOperationalTasks(data, refDate = todayISO()) {
     });
   }
 
+  // 7. Enrolled students / Active teachers with no Zoom account assigned.
+  // Mirrors the persisted AUTO-ZOOM-STU-*/AUTO-ZOOM-TEA-* tasks exactly
+  // (same id, title, category, linked person) so Tasks dedupes them.
+  const missingZoom = getMissingZoomAssignments(data);
+  for (const stu of missingZoom.students) {
+    const stuHasActiveSlot = (data?.slots || []).some(
+      (sl) =>
+        sl.status === 'Active' &&
+        (sl.studentId === stu.id || normalize(sl.studentName) === normalize(stu.name))
+    );
+    alerts.push({
+      id: `AUTO-ZOOM-STU-${stu.id}`,
+      title: `Assign Zoom account to ${stu.name}`,
+      detail: `${stu.teacher ? `Teacher: ${stu.teacher} · ` : ''}${stu.course || 'Course not set'} — no Zoom account email assigned yet. Add it on the student profile or in Zoom Accounts.`,
+      category: 'Zoom & Setup',
+      priority: stuHasActiveSlot ? 'High' : 'Medium',
+      linkedTable: 'students',
+      linkedId: stu.id,
+      linkedName: stu.name,
+      targetPage: 'Zoom Accounts',
+      actionLabel: 'Assign Zoom',
+    });
+  }
+  for (const tea of missingZoom.teachers) {
+    const teaHasActiveSlot = (data?.slots || []).some(
+      (sl) => sl.status === 'Active' && normalize(sl.teacher) === normalize(tea.name)
+    );
+    alerts.push({
+      id: `AUTO-ZOOM-TEA-${tea.id}`,
+      title: `Assign Zoom account to ${tea.name}`,
+      detail: `${tea.subjects || 'Subjects not set'} — no Zoom account email assigned yet. Add it on the teacher profile or in Zoom Accounts.`,
+      category: 'Zoom & Setup',
+      priority: teaHasActiveSlot ? 'High' : 'Medium',
+      linkedTable: 'teachers',
+      linkedId: tea.id,
+      linkedName: tea.name,
+      targetPage: 'Zoom Accounts',
+      actionLabel: 'Assign Zoom',
+    });
+  }
+
   const rank = { Urgent: 0, High: 1, Medium: 2, Low: 3 };
   return alerts.sort((a, b) => (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9));
 }
@@ -2884,6 +3013,10 @@ export function assignZoomAccounts(data, entries = []) {
   if (!details.length) {
     return { ok: false, data, summary: 'No valid Zoom account emails were provided.', details: [] };
   }
+
+  // Refresh auto-tasks so AUTO-ZOOM-STU-*/AUTO-ZOOM-TEA-* tasks for people
+  // who just got an account resolve to Done in this same save.
+  syncEnrollmentAndDemoTasks(next);
 
   const linked = [];
   if (linkedStudents) linked.push(`${linkedStudents} student${linkedStudents === 1 ? '' : 's'}`);
@@ -6911,7 +7044,8 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
     }
 
     case 'Zoom Accounts': {
-      for (const stu of enrolledStudents.filter((s) => !s.zoom).slice(0, 4)) {
+      const missingZoomBk = getMissingZoomAssignments(data);
+      for (const stu of missingZoomBk.students) {
         push({
           id: `zoom-stu-${stu.id}`,
           severity: 'warning',
@@ -6922,7 +7056,7 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
           action: { type: 'edit_record', table: 'students', record: stu },
         });
       }
-      for (const tea of activeTeachers.filter((t) => !t.zoom).slice(0, 4)) {
+      for (const tea of missingZoomBk.teachers) {
         push({
           id: `zoom-tea-${tea.id}`,
           severity: 'warning',
@@ -6937,6 +7071,22 @@ export function getPagePendingIssues(data = {}, page = 'Dashboard', refDate = to
     }
 
     case 'Zoom Meetings': {
+      const missingZoomMt = getMissingZoomAssignments(data);
+      const missingZoomNames = [
+        ...missingZoomMt.students.map((s) => `${s.name} (Student)`),
+        ...missingZoomMt.teachers.map((t) => `${t.name} (Teacher)`),
+      ];
+      if (missingZoomNames.length) {
+        push({
+          id: 'zoom-missing-accounts',
+          severity: 'warning',
+          badge: 'No Zoom',
+          title: `${missingZoomNames.length} student${missingZoomMt.students.length === 1 ? '' : 's'} / teacher${missingZoomMt.teachers.length === 1 ? '' : 's'} without a Zoom account`,
+          detail: `${missingZoomNames.slice(0, 4).join(', ')}${missingZoomNames.length > 4 ? ` and ${missingZoomNames.length - 4} more` : ''} still need a Zoom account assigned. Meeting links and auto-attendance cannot match them until then.`,
+          fixLabel: 'Assign Zoom',
+          action: { type: 'go', page: 'Zoom Accounts' },
+        });
+      }
       const pastZoom = (data.zoomMeetings || []).filter(
         (m) =>
           !m.attendanceApplied &&
