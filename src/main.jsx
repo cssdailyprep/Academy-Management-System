@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -158,26 +158,6 @@ function isChunkLoadError(error) {
   );
 }
 
-function lazyPage(loader) {
-  return lazy(async () => {
-    let lastError;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        return await loader();
-      } catch (error) {
-        lastError = error;
-        if (attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
-        }
-      }
-    }
-    if (isChunkLoadError(lastError)) {
-      reloadForFreshAssets(String(lastError?.message || 'chunk'));
-    }
-    throw lastError;
-  });
-}
-
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
@@ -185,51 +165,37 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Code-splitting: secondary pages load on demand so first paint stays fast
-// on phones. Record modals/detail stay eager (daily path).
-const OverviewPage = lazyPage(() => import('./components/OverviewPage.jsx').then((m) => ({ default: m.OverviewPage })));
-const TasksPage = lazyPage(() => import('./components/TasksPage.jsx').then((m) => ({ default: m.TasksPage })));
-const EventsPage = lazyPage(() => import('./components/EventsPage.jsx').then((m) => ({ default: m.EventsPage })));
-const SchedulePage = lazyPage(() => import('./components/SchedulePage.jsx').then((m) => ({ default: m.SchedulePage })));
-const AttendancePage = lazyPage(() => import('./components/AttendancePage.jsx').then((m) => ({ default: m.AttendancePage })));
-const ReschedulePage = lazyPage(() => import('./components/ReschedulePage.jsx').then((m) => ({ default: m.ReschedulePage })));
-const StudentAttendanceModal = lazyPage(() =>
-  import('./components/StudentAttendanceModal.jsx').then((m) => ({ default: m.StudentAttendanceModal }))
-);
-const IssuesPage = lazyPage(() => import('./components/IssuesPage.jsx').then((m) => ({ default: m.IssuesPage })));
-const FollowUpsPage = lazyPage(() => import('./components/FollowUpsPage.jsx').then((m) => ({ default: m.FollowUpsPage })));
+// Pages load eagerly (static imports) on purpose: lazy-loaded page chunks
+// repeatedly failed with "Failed to fetch dynamically imported module"
+// whenever the dev server restarted/HMR updated or a deploy replaced chunk
+// files under an open tab, stranding every section behind the error card.
+// Reliability first — with no page-level dynamic imports that failure class
+// cannot happen. (The big xlsx library still loads lazily via
+// loadSpreadsheetTools, only when an export/import actually runs.)
+import { OverviewPage } from './components/OverviewPage.jsx';
+import { TasksPage } from './components/TasksPage.jsx';
+import { EventsPage } from './components/EventsPage.jsx';
+import { SchedulePage } from './components/SchedulePage.jsx';
+import { AttendancePage } from './components/AttendancePage.jsx';
+import { ReschedulePage } from './components/ReschedulePage.jsx';
+import { StudentAttendanceModal } from './components/StudentAttendanceModal.jsx';
+import { IssuesPage } from './components/IssuesPage.jsx';
+import { FollowUpsPage } from './components/FollowUpsPage.jsx';
 import { PageIssueBanner } from './components/PageIssueBanner.jsx';
-const PaymentDetailsPage = lazyPage(() =>
-  import('./components/PaymentDetailsPage.jsx').then((m) => ({ default: m.PaymentDetailsPage }))
-);
-const LeadMessagesPage = lazyPage(() =>
-  import('./components/LeadMessagesPage.jsx').then((m) => ({ default: m.LeadMessagesPage }))
-);
-const StudentLinksPage = lazyPage(() =>
-  import('./components/StudentLinksPage.jsx').then((m) => ({ default: m.StudentLinksPage }))
-);
+import { PaymentDetailsPage } from './components/PaymentDetailsPage.jsx';
+import { LeadMessagesPage } from './components/LeadMessagesPage.jsx';
+import { StudentLinksPage } from './components/StudentLinksPage.jsx';
 import { deleteStudentLink, upsertStudentLink } from './lib/studentLinks.js';
-const CoursesPage = lazyPage(() => import('./components/CoursesPage.jsx').then((m) => ({ default: m.CoursesPage })));
-const TeacherPayoutsPage = lazyPage(() =>
-  import('./components/TeacherPayoutsPage.jsx').then((m) => ({ default: m.TeacherPayoutsPage }))
-);
-const RecordsPage = lazyPage(() => import('./components/RecordsPage.jsx').then((m) => ({ default: m.RecordsPage })));
+import { CoursesPage } from './components/CoursesPage.jsx';
+import { TeacherPayoutsPage } from './components/TeacherPayoutsPage.jsx';
+import { RecordsPage } from './components/RecordsPage.jsx';
 import { RecordDetail } from './components/RecordDetail.jsx';
 import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
-const SettingsPage = lazyPage(() => import('./components/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage })));
-const StaffAccessPage = lazyPage(() =>
-  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccessPage }))
-);
-const StaffAccountModal = lazyPage(() =>
-  import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccountModal }))
-);
-const WhatsAppBotPage = lazyPage(() =>
-  import('./components/WhatsAppBotPage.jsx').then((m) => ({ default: m.WhatsAppBotPage }))
-);
-const WhatsAppInboxPage = lazyPage(() =>
-  import('./components/WhatsAppInboxPage.jsx').then((m) => ({ default: m.WhatsAppInboxPage }))
-);
-const ZoomPage = lazyPage(() => import('./components/ZoomPage.jsx').then((m) => ({ default: m.ZoomPage })));
+import { SettingsPage } from './components/SettingsPage.jsx';
+import { StaffAccessPage, StaffAccountModal } from './components/StaffAccessPage.jsx';
+import { WhatsAppBotPage } from './components/WhatsAppBotPage.jsx';
+import { WhatsAppInboxPage } from './components/WhatsAppInboxPage.jsx';
+import { ZoomPage } from './components/ZoomPage.jsx';
 import {
   addZoomMeeting,
   applyZoomAttendance,
@@ -704,7 +670,7 @@ class ErrorBoundary extends React.Component {
       // Stale module URL (dev restart/HMR or a deploy under an open tab).
       // A remount cannot fix it — the rejected lazy import stays cached —
       // so reload once for fresh module URLs (guarded against loops).
-      reloadOnceForChunkError();
+      reloadForFreshAssets(message || 'chunk');
     }
   }
 

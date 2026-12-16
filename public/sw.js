@@ -2,7 +2,7 @@
    Network-first for navigations (fresh HTML when online), cache-first for
    static assets already visited. API/Supabase calls are NEVER cached:
    academy data must always come live from the database. */
-const CACHE = 'syb-shell-v1';
+const CACHE = 'syb-shell-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -28,6 +28,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Never cache API, auth or database traffic.
   if (url.pathname.startsWith('/api/') || url.hostname.includes('supabase')) return;
+  // Never intercept Vite dev modules (/src/...?t=...): serving a cached copy
+  // of a hot-updated module breaks every lazy page load in development.
+  if (url.pathname.startsWith('/src/') || url.search.includes('t=')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
