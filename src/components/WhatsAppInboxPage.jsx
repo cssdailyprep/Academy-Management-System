@@ -25,7 +25,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { Badge, Button, Card, CardHeader, EmptyState, PageHeader } from './ui.jsx';
+import { Badge, Button, Card, CardHeader, EmptyState, ListSkeleton, PageHeader } from './ui.jsx';
 import { usePermissions } from '../lib/permissions.js';
 
 const API_BASE = (import.meta.env.VITE_WHATSAPP_BOT_API || '/api/whatsapp').replace(/\/+$/, '');
@@ -396,10 +396,10 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
             <div className="space-y-2 text-xs text-ink">
               <p className="text-[11px] font-bold uppercase tracking-widest text-muted">How to connect</p>
               <div className="flex gap-2"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-mint text-[10px] font-bold text-brand">1</span><span>Open WhatsApp on your phone.</span></div>
-              <div className="flex gap-2"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-mint text-[10px] font-bold text-brand">2</span><span>Go to <b>Menu -> Linked Devices -> Link a Device</b>.</span></div>
+              <div className="flex gap-2"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-mint text-[10px] font-bold text-brand">2</span><span>Go to <b>Menu → Linked Devices → Link a Device</b>.</span></div>
               <div className="flex gap-2"><span className="grid size-5 shrink-0 place-items-center rounded-full bg-mint text-[10px] font-bold text-brand">3</span><span>Scan this QR. Bot + Inbox will both be logged in.</span></div>
               <p className="mt-3 rounded-lg border border-line bg-pale/60 p-2 text-[11px] leading-relaxed text-muted">
-                For voice/video calls use the <b>WhatsApp Web</b> tab - calls cannot run inside the messages inbox.
+                For voice or video calls, use the <b>WhatsApp Web</b> tab. Calls cannot run inside the messages inbox.
               </p>
               {canControl && (
                 <div className="mt-3">
@@ -445,7 +445,10 @@ export function WhatsAppInboxPage({ onNotify, initialTab = 'inbox' }) {
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {loading && !status ? (
-                <div className="flex h-full items-center justify-center"><LoaderCircle size={22} className="animate-spin text-brand" /></div>
+                <div aria-busy="true">
+                  <span className="sr-only">Loading chats…</span>
+                  <ListSkeleton rows={6} />
+                </div>
               ) : filteredChats.length === 0 ? (
                 <div className="p-4"><EmptyState icon={MessageCircle} title="No chats yet" sub="Messages will appear here once WhatsApp is connected and receives a message." /></div>
               ) : filteredChats.map((c) => {

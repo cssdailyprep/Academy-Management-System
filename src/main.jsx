@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import * as XLSX from 'xlsx';
 import { createClient } from '@supabase/supabase-js';
 import {
   AlertTriangle,
@@ -120,51 +119,106 @@ import {
   runGoalLoop,
 } from './lib/goalEngine.js';
 import { ChatPanel } from './components/ChatPanel.jsx';
+
+// A deploy replaces the hashed chunk files, so a tab opened before it can
+// request a page chunk that no longer exists ("Failed to fetch dynamically
+// imported module"). Reload once to pick up the new index.html instead of
+// leaving the section dead. The reason key prevents a reload loop when the
+// deployment itself is broken.
+const CHUNK_RELOAD_KEY = 'syb_chunk_reload';
+let chunkReloadStarted = false;
+let spreadsheetModulePromise;
+
+function loadSpreadsheetTools() {
+  if (!spreadsheetModulePromise) {
+    spreadsheetModulePromise = import('xlsx').catch((error) => {
+      spreadsheetModulePromise = null;
+      throw error;
+    });
+  }
+  return spreadsheetModulePromise;
+}
+
+function reloadForFreshAssets(reason) {
+  if (chunkReloadStarted) return true;
+  try {
+    if (sessionStorage.getItem(CHUNK_RELOAD_KEY) === reason) return false;
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, reason);
+  } catch {
+    // sessionStorage may be blocked; one reload is still safe.
+  }
+  chunkReloadStarted = true;
+  window.location.reload();
+  return true;
+}
+
+function isChunkLoadError(error) {
+  return /dynamically imported module|Importing a module script failed/i.test(
+    String(error?.message || error || '')
+  );
+}
+
+function lazyPage(loader) {
+  return lazy(() =>
+    loader().catch((error) => {
+      if (isChunkLoadError(error)) reloadForFreshAssets(String(error.message || 'chunk'));
+      throw error;
+    })
+  );
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    reloadForFreshAssets(`preload:${String(event.payload?.message || '')}`);
+  });
+}
+
 // Code-splitting: secondary pages load on demand so first paint stays fast
 // on phones. Record modals/detail stay eager (daily path).
-const OverviewPage = lazy(() => import('./components/OverviewPage.jsx').then((m) => ({ default: m.OverviewPage })));
-const TasksPage = lazy(() => import('./components/TasksPage.jsx').then((m) => ({ default: m.TasksPage })));
-const EventsPage = lazy(() => import('./components/EventsPage.jsx').then((m) => ({ default: m.EventsPage })));
-const SchedulePage = lazy(() => import('./components/SchedulePage.jsx').then((m) => ({ default: m.SchedulePage })));
-const AttendancePage = lazy(() => import('./components/AttendancePage.jsx').then((m) => ({ default: m.AttendancePage })));
-const ReschedulePage = lazy(() => import('./components/ReschedulePage.jsx').then((m) => ({ default: m.ReschedulePage })));
-const StudentAttendanceModal = lazy(() =>
+const OverviewPage = lazyPage(() => import('./components/OverviewPage.jsx').then((m) => ({ default: m.OverviewPage })));
+const TasksPage = lazyPage(() => import('./components/TasksPage.jsx').then((m) => ({ default: m.TasksPage })));
+const EventsPage = lazyPage(() => import('./components/EventsPage.jsx').then((m) => ({ default: m.EventsPage })));
+const SchedulePage = lazyPage(() => import('./components/SchedulePage.jsx').then((m) => ({ default: m.SchedulePage })));
+const AttendancePage = lazyPage(() => import('./components/AttendancePage.jsx').then((m) => ({ default: m.AttendancePage })));
+const ReschedulePage = lazyPage(() => import('./components/ReschedulePage.jsx').then((m) => ({ default: m.ReschedulePage })));
+const StudentAttendanceModal = lazyPage(() =>
   import('./components/StudentAttendanceModal.jsx').then((m) => ({ default: m.StudentAttendanceModal }))
 );
-const IssuesPage = lazy(() => import('./components/IssuesPage.jsx').then((m) => ({ default: m.IssuesPage })));
-const FollowUpsPage = lazy(() => import('./components/FollowUpsPage.jsx').then((m) => ({ default: m.FollowUpsPage })));
+const IssuesPage = lazyPage(() => import('./components/IssuesPage.jsx').then((m) => ({ default: m.IssuesPage })));
+const FollowUpsPage = lazyPage(() => import('./components/FollowUpsPage.jsx').then((m) => ({ default: m.FollowUpsPage })));
 import { PageIssueBanner } from './components/PageIssueBanner.jsx';
-const PaymentDetailsPage = lazy(() =>
+const PaymentDetailsPage = lazyPage(() =>
   import('./components/PaymentDetailsPage.jsx').then((m) => ({ default: m.PaymentDetailsPage }))
 );
-const LeadMessagesPage = lazy(() =>
+const LeadMessagesPage = lazyPage(() =>
   import('./components/LeadMessagesPage.jsx').then((m) => ({ default: m.LeadMessagesPage }))
 );
-const StudentLinksPage = lazy(() =>
+const StudentLinksPage = lazyPage(() =>
   import('./components/StudentLinksPage.jsx').then((m) => ({ default: m.StudentLinksPage }))
 );
 import { deleteStudentLink, upsertStudentLink } from './lib/studentLinks.js';
-const CoursesPage = lazy(() => import('./components/CoursesPage.jsx').then((m) => ({ default: m.CoursesPage })));
-const TeacherPayoutsPage = lazy(() =>
+const CoursesPage = lazyPage(() => import('./components/CoursesPage.jsx').then((m) => ({ default: m.CoursesPage })));
+const TeacherPayoutsPage = lazyPage(() =>
   import('./components/TeacherPayoutsPage.jsx').then((m) => ({ default: m.TeacherPayoutsPage }))
 );
-const RecordsPage = lazy(() => import('./components/RecordsPage.jsx').then((m) => ({ default: m.RecordsPage })));
+const RecordsPage = lazyPage(() => import('./components/RecordsPage.jsx').then((m) => ({ default: m.RecordsPage })));
 import { RecordDetail } from './components/RecordDetail.jsx';
 import { ImportModal, QuickAddModal, RecordFormModal } from './components/Modals.jsx';
-const SettingsPage = lazy(() => import('./components/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage })));
-const StaffAccessPage = lazy(() =>
+const SettingsPage = lazyPage(() => import('./components/SettingsPage.jsx').then((m) => ({ default: m.SettingsPage })));
+const StaffAccessPage = lazyPage(() =>
   import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccessPage }))
 );
-const StaffAccountModal = lazy(() =>
+const StaffAccountModal = lazyPage(() =>
   import('./components/StaffAccessPage.jsx').then((m) => ({ default: m.StaffAccountModal }))
 );
-const WhatsAppBotPage = lazy(() =>
+const WhatsAppBotPage = lazyPage(() =>
   import('./components/WhatsAppBotPage.jsx').then((m) => ({ default: m.WhatsAppBotPage }))
 );
-const WhatsAppInboxPage = lazy(() =>
+const WhatsAppInboxPage = lazyPage(() =>
   import('./components/WhatsAppInboxPage.jsx').then((m) => ({ default: m.WhatsAppInboxPage }))
 );
-const ZoomPage = lazy(() => import('./components/ZoomPage.jsx').then((m) => ({ default: m.ZoomPage })));
+const ZoomPage = lazyPage(() => import('./components/ZoomPage.jsx').then((m) => ({ default: m.ZoomPage })));
 import {
   addZoomMeeting,
   applyZoomAttendance,
@@ -183,7 +237,7 @@ import {
   sendWhatsAppMessage,
   setZoomAccessTokenProvider,
 } from './lib/zoom.js';
-import { Button, ModalShell, TableSkeleton, Toast, ToastStack, useBodyScrollLock } from './components/ui.jsx';
+import { Button, ModalShell, PageSkeleton, TableSkeleton, Toast, ToastStack, useBodyScrollLock } from './components/ui.jsx';
 import {
   PAGE_PERMISSION_MAP,
   PermissionsProvider,
@@ -512,10 +566,8 @@ function DemoViewOnlyPage({ demos, today, dateFilter, onDateFilterChange, status
       </div>
 
       {loading ? (
-        <div className="rounded-xl border border-line bg-white">
-          <div className="flex items-center gap-2 px-4 pt-4 text-xs text-muted">
-            <LoaderCircle className="animate-spin text-brand" size={16} /> Loading demos…
-          </div>
+        <div className="rounded-xl border border-line bg-white" aria-busy="true">
+          <span className="sr-only">Loading demos…</span>
           <TableSkeleton rows={6} cols={4} />
         </div>
       ) : error ? (
@@ -663,6 +715,7 @@ class ErrorBoundary extends React.Component {
       // instead of dumping the technical message on the user.
       const isDomTamper =
         /removeChild|insertBefore|replaceChild|not a child of this node/i.test(message);
+      const isChunkError = isChunkLoadError(this.state.error);
       return (
         <div className="mx-auto my-8 max-w-lg rounded-2xl border border-danger/25 bg-white p-6 text-center shadow-sm">
           <div className="mx-auto mb-3 grid size-11 place-items-center rounded-xl bg-danger/10 text-danger">
@@ -674,9 +727,20 @@ class ErrorBoundary extends React.Component {
           <p className="mt-1.5 text-xs leading-relaxed text-muted">
             {isDomTamper
               ? 'A browser extension changed this page and interrupted it. Please reload the page — if it keeps happening, turn off extensions like Grammarly for this site.'
-              : message}
+              : isChunkError
+                ? 'A newer version of the app was deployed while this page was open. Reload the page to open this section.'
+                : message}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
+            {isChunkError && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex h-9 items-center justify-center rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition hover:bg-brand-2"
+              >
+                Reload page
+              </button>
+            )}
             {this.props.onGoHome && (
               <button
                 type="button"
@@ -689,13 +753,15 @@ class ErrorBoundary extends React.Component {
                 Back to Dashboard
               </button>
             )}
-            <button
-              type="button"
-              onClick={this.retry}
-              className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3.5 text-xs font-semibold text-ink transition hover:bg-pale"
-            >
-              Try again
-            </button>
+            {!isChunkError && (
+              <button
+                type="button"
+                onClick={this.retry}
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white px-3.5 text-xs font-semibold text-ink transition hover:bg-pale"
+              >
+                Try again
+              </button>
+            )}
           </div>
         </div>
       );
@@ -2758,8 +2824,17 @@ function App() {
   }
 
   // --- Spreadsheet Import / Export ---
-  function handleImportFile(file) {
+  async function handleImportFile(file) {
     if (!file || !guardPerm('manageBackups', 'import spreadsheets')) return;
+    setToast('Preparing to read your spreadsheet…', { kind: 'loading', durationMs: 7000 });
+    let XLSX;
+    try {
+      XLSX = await loadSpreadsheetTools();
+    } catch {
+      setToast('Could not open spreadsheet tools. Please try again.', { kind: 'error' });
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
@@ -2815,18 +2890,27 @@ function App() {
           if (rows.length && scoreMax > 1) parsed[n] = rows;
         });
         setModal({ type: 'import', parsed, file: file.name, table: activeTable || 'students' });
+        setToast(`Ready to review ${file.name}.`, { kind: 'info' });
       } catch {
         setToast('Could not read that spreadsheet file');
       }
     };
+    reader.onerror = () => setToast('Could not read that spreadsheet file', { kind: 'error' });
     reader.readAsArrayBuffer(file);
     if (fileRef.current) fileRef.current.value = '';
   }
 
-  function exportRows(table, rowsToExport, format = 'xlsx') {
+  async function exportRows(table, rowsToExport, format = 'xlsx') {
     const rows = Array.isArray(rowsToExport) ? rowsToExport : [];
     const base = `SYB-${table}-${todayISO()}`;
     if (format === 'csv') {
+      let XLSX;
+      try {
+        XLSX = await loadSpreadsheetTools();
+      } catch {
+        setToast('Could not open spreadsheet tools. Please try again.', { kind: 'error' });
+        return;
+      }
       const ws = XLSX.utils.json_to_sheet(rows);
       const csv = XLSX.utils.sheet_to_csv(ws);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -2849,13 +2933,27 @@ function App() {
       setToast('Print view opened — choose “Save as PDF” in the print dialog');
       return;
     }
+    let XLSX;
+    try {
+      XLSX = await loadSpreadsheetTools();
+    } catch {
+      setToast('Could not open spreadsheet tools. Please try again.', { kind: 'error' });
+      return;
+    }
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, TABLES[table].title.slice(0, 31));
     XLSX.writeFile(wb, `${base}.xlsx`);
   }
 
-  function exportPayoutReport(rowsToExport, periodLabel) {
+  async function exportPayoutReport(rowsToExport, periodLabel) {
+    let XLSX;
+    try {
+      XLSX = await loadSpreadsheetTools();
+    } catch {
+      setToast('Could not open spreadsheet tools. Please try again.', { kind: 'error' });
+      return;
+    }
     const sheetRows = rowsToExport.map((r) => ({
       Teacher: r.name,
       Status: r.status,
@@ -2877,7 +2975,7 @@ function App() {
     XLSX.writeFile(wb, `SYB-teacher-payouts-${periodLabel}.xlsx`);
   }
 
-  function exportRescheduleTrackRecord(historyRows) {
+  async function exportRescheduleTrackRecord(historyRows) {
     const sheetRows = (historyRows || []).map((h) => ({
       Student: h.student?.name || '',
       'Missed Class Date': h.makeupForDate || '',
@@ -2890,6 +2988,13 @@ function App() {
     }));
     if (!sheetRows.length) {
       setToast('No coverup activity to export yet.');
+      return;
+    }
+    let XLSX;
+    try {
+      XLSX = await loadSpreadsheetTools();
+    } catch {
+      setToast('Could not open spreadsheet tools. Please try again.', { kind: 'error' });
       return;
     }
     const ws = XLSX.utils.json_to_sheet(sheetRows);
@@ -4320,13 +4425,9 @@ function App() {
   // Auth loading / login screens
   if (!authState.ready) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-10">
-        <div className="flex items-center gap-2.5 text-xs text-muted">
-          <LoaderCircle className="animate-spin text-brand" size={18} /> Connecting to your workspace…
-        </div>
-        <div className="mt-6">
-          <TableSkeleton rows={6} cols={4} />
-        </div>
+      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy="true">
+        <span className="sr-only">Connecting to your workspace…</span>
+        <PageSkeleton cards={2} rows={5} />
       </div>
     );
   }
@@ -4377,13 +4478,9 @@ function App() {
   // so no academy data can flash before authorization completes.
   if (backend && authState.user && !authState.member && !passwordRecovery) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-10">
-        <div className="flex items-center gap-2.5 text-xs text-muted">
-          <LoaderCircle className="animate-spin text-brand" size={18} /> Checking your access…
-        </div>
-        <div className="mt-6">
-          <TableSkeleton rows={6} cols={4} />
-        </div>
+      <div className="mx-auto w-full max-w-3xl px-4 py-10" aria-busy="true">
+        <span className="sr-only">Checking your access…</span>
+        <PageSkeleton cards={2} rows={5} />
       </div>
     );
   }
@@ -4470,6 +4567,7 @@ function App() {
 
       {/* Sidebar */}
       <aside
+        id="primary-navigation"
         className={`fixed inset-y-0 left-0 z-30 flex h-[100dvh] w-60 flex-col overscroll-none border-r border-line bg-white px-3.5 pb-3 pt-4 transition-transform duration-200 lg:translate-x-0 ${
           mobileMenu ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
@@ -4494,7 +4592,7 @@ function App() {
           </button>
         </div>
 
-        <nav className="min-h-0 flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain [scrollbar-width:none]">
+        <nav aria-label="Main navigation" className="min-h-0 flex-1 touch-pan-y space-y-5 overflow-y-auto overscroll-contain [scrollbar-width:none]">
           {nav
             .map(([section, items]) => [
               section,
@@ -4514,6 +4612,7 @@ function App() {
                       key={label}
                       type="button"
                       onClick={() => go(label)}
+                      aria-current={active ? 'page' : undefined}
                       className={`flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-medium transition ${
                         active
                           ? 'bg-mint font-bold text-brand'
@@ -4665,6 +4764,8 @@ function App() {
               onClick={() => setMobileMenu(true)}
               className="grid size-8 place-items-center rounded-lg text-ink hover:bg-pale lg:hidden"
               aria-label="Open menu"
+              aria-controls="primary-navigation"
+              aria-expanded={mobileMenu}
             >
               <Menu size={19} />
             </button>
@@ -4936,11 +5037,9 @@ function App() {
           <ErrorBoundary resetKey={page} onGoHome={() => go('Dashboard')}>
           <Suspense
             fallback={
-              <div className="rounded-xl border border-line bg-white">
-                <div className="flex items-center gap-2 px-4 pt-4 text-xs text-muted">
-                  <LoaderCircle className="animate-spin text-brand" size={16} /> Loading page…
-                </div>
-                <TableSkeleton rows={6} cols={4} />
+              <div aria-busy="true">
+                <span className="sr-only">Loading page…</span>
+                <PageSkeleton cards={2} rows={6} />
               </div>
             }
           >

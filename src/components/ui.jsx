@@ -17,14 +17,14 @@ export function Button({
     danger: 'border border-danger/25 bg-danger/10 text-danger hover:bg-danger/15',
   };
   const sizes = {
-    sm: 'h-8 px-2.5 text-xs rounded-lg gap-1.5',
-    md: 'h-9 px-3.5 text-xs rounded-lg gap-1.5',
-    lg: 'h-10 px-4 text-sm rounded-xl gap-2',
+    sm: 'min-h-8 px-2.5 py-1.5 text-xs rounded-lg gap-1.5 leading-snug',
+    md: 'min-h-9 px-3.5 py-2 text-xs rounded-lg gap-1.5 leading-snug',
+    lg: 'min-h-10 px-4 py-2 text-sm rounded-xl gap-2 leading-snug',
   };
   return (
     <button
       type="button"
-      className={`inline-flex max-w-full items-center justify-center text-center font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`inline-flex max-w-full items-center justify-center whitespace-normal break-words text-center font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45 ${
         variants[variant] || variants.secondary
       } ${sizes[size] || sizes.md} ${className}`}
       {...props}
@@ -73,19 +73,19 @@ export function CardHeader({ title, sub, action, className = '' }) {
 
 export function PageHeader({ eyebrow, title, sub, action }) {
   return (
-    <div className="mb-5 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
+    <div className="mb-5 flex min-w-0 flex-col gap-3 sm:mb-6 2xl:flex-row 2xl:items-start 2xl:justify-between">
+      <div className="min-w-0 flex-1">
         {eyebrow && (
-          <div className="text-[11px] font-bold uppercase tracking-widest text-muted">
+          <div className="break-words text-[11px] font-bold uppercase tracking-widest text-muted">
             {eyebrow}
           </div>
         )}
-        <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[26px]">
+        <h1 className="mt-1 break-words font-display text-2xl font-extrabold tracking-tight text-ink sm:text-[26px]">
           {title}
         </h1>
-        {sub && <p className="mt-1 text-xs leading-relaxed text-muted sm:text-[13px]">{sub}</p>}
+        {sub && <p className="mt-1 max-w-3xl break-words text-xs leading-relaxed text-muted sm:text-[13px]">{sub}</p>}
       </div>
-      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+      {action && <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 2xl:w-auto 2xl:justify-end">{action}</div>}
     </div>
   );
 }
@@ -156,6 +156,7 @@ export function EmptyState({ icon: Icon, title, sub, action }) {
 }
 
 let bodyLockCount = 0;
+let modalStack = [];
 let savedScrollY = 0;
 let savedHtmlStyles = { overflow: '', overscrollBehavior: '' };
 let savedBodyStyles = {
@@ -224,15 +225,46 @@ export function useBodyScrollLock(active = true) {
 }
 
 export function ModalShell({ eyebrow, title, sub, onClose, maxWidth = 'max-w-[580px]', children, footer }) {
+  const dialogId = React.useId();
+  const dialogRef = useRef(null);
+  const closeRef = useRef(null);
   useBodyScrollLock(true);
 
   useEffect(() => {
+    const token = Symbol('modal');
+    modalStack = [...modalStack, token];
     openModalCount += 1;
+    closeRef.current?.focus();
     const onKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (modalStack[modalStack.length - 1] !== token) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose?.();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const focusable = dialogRef.current?.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      const items = Array.from(focusable || []).filter((item) => item.offsetParent !== null);
+      if (!items.length) {
+        e.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialogRef.current?.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialogRef.current?.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
+      modalStack = modalStack.filter((item) => item !== token);
       openModalCount = Math.max(0, openModalCount - 1);
       window.removeEventListener('keydown', onKey);
     };
@@ -245,6 +277,11 @@ export function ModalShell({ eyebrow, title, sub, onClose, maxWidth = 'max-w-[58
     >
       <div
         className={`flex max-h-[92dvh] w-full ${maxWidth} flex-col overflow-hidden rounded-t-2xl border border-line bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-2xl`}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${dialogId}-title`}
+        tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-4 py-3.5 sm:px-5 sm:py-4">
@@ -254,15 +291,16 @@ export function ModalShell({ eyebrow, title, sub, onClose, maxWidth = 'max-w-[58
                 {eyebrow}
               </span>
             )}
-            <h2 className="mt-0.5 font-display text-lg font-bold tracking-tight text-ink">
+            <h2 id={`${dialogId}-title`} className="mt-0.5 break-words font-display text-lg font-bold tracking-tight text-ink">
               {title}
             </h2>
-            {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
+            {sub && <p className="mt-0.5 break-words text-xs text-muted">{sub}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="grid size-8 shrink-0 place-items-center rounded-lg border-0 bg-transparent text-muted transition hover:bg-pale hover:text-ink"
+            ref={closeRef}
+            className="grid size-8 shrink-0 place-items-center rounded-lg border-0 bg-transparent text-muted transition hover:bg-pale hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
             aria-label="Close modal"
           >
             <X size={18} />
@@ -633,6 +671,40 @@ export function CardSkeleton({ lines = 4 }) {
           style={{ width: `${92 - i * 9}%` }}
         />
       ))}
+    </div>
+  );
+}
+
+export function ListSkeleton({ rows = 5, avatar = true }) {
+  return (
+    <div className="divide-y divide-line/60" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3">
+          {avatar && <div className="size-9 shrink-0 animate-pulse rounded-full bg-pale" />}
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="h-3 w-1/3 animate-pulse rounded bg-pale" />
+            <div className="h-3 w-2/3 animate-pulse rounded bg-pale" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PageSkeleton({ cards = 2, rows = 5 }) {
+  return (
+    <div className="space-y-4" aria-hidden="true">
+      <div className="h-6 w-52 animate-pulse rounded bg-pale" />
+      {cards > 0 && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {Array.from({ length: cards }).map((_, i) => (
+            <CardSkeleton key={i} lines={3} />
+          ))}
+        </div>
+      )}
+      <div className="rounded-xl border border-line bg-white">
+        <TableSkeleton rows={rows} cols={4} />
+      </div>
     </div>
   );
 }

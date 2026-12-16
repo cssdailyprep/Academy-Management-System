@@ -326,9 +326,11 @@ export function WhatsAppBotPage({ onNotify, go, onCreateDemo }) {
               <>
                 <div className="mx-auto flex min-h-[300px] max-w-[320px] items-center justify-center rounded-2xl border border-line bg-pale/50 p-4">
                   {loading && !data ? (
-                    <div className="flex flex-col items-center gap-2 text-muted">
-                      <LoaderCircle size={22} className="animate-spin text-brand" />
-                      <span className="text-xs font-medium">Loading WhatsApp status...</span>
+                    <div className="w-full max-w-[280px] space-y-3" aria-busy="true">
+                      <span className="sr-only">Loading WhatsApp status…</span>
+                      <div className="mx-auto aspect-square w-full animate-pulse rounded-xl bg-pale" />
+                      <div className="mx-auto h-3 w-2/3 animate-pulse rounded bg-pale" />
+                      <div className="mx-auto h-3 w-1/2 animate-pulse rounded bg-pale" />
                     </div>
                   ) : qrDataUrl ? (
                     <img src={qrDataUrl} alt="WhatsApp QR code" className="h-auto w-full max-w-[280px] rounded-xl bg-white p-2" />

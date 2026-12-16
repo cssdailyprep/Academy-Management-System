@@ -568,17 +568,17 @@ export function EventsPage({
         sub="View today's classes, demos, meetings, and upcoming academy events in one calendar."
         action={
           <>
-            <div className="inline-flex rounded-lg border border-line bg-pale p-0.5">
+            <div className="flex max-w-full flex-wrap rounded-lg border border-line bg-pale p-0.5">
               <button
                 type="button"
                 onClick={() => go('Tasks')}
-                className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold text-muted hover:text-ink"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md px-3 py-1.5 text-left text-xs font-semibold text-muted hover:text-ink"
               >
                 <CheckSquare size={13} /> Tasks ({(data.tasks || []).filter((t) => t.status !== 'Done').length})
               </button>
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-xs font-semibold text-brand shadow-xs"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-white px-3 py-1.5 text-left text-xs font-semibold text-brand shadow-xs"
               >
                 <CalendarRange size={13} /> Events ({todayActivity.total})
               </button>
